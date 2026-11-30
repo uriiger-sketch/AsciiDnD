@@ -40,7 +40,7 @@ export class UI {
       if (!this.live()) return;
       if (this.advance()) return;
       if (g.busy) return;
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* the finger is already gone */ }
       const mouse = e.pointerType === 'mouse';
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), moved: false, fire: mouse && e.button === 0, look: !mouse || e.button !== 0 });
       if (mouse && e.button === 0) { const [u, v] = uv(e); g.pointAt(u, v, true); g.in.fire = true; }
@@ -90,7 +90,7 @@ export class UI {
     zone.addEventListener('pointerdown', (e) => {
       if (!this.live() || sid !== null) return;
       e.preventDefault();
-      zone.setPointerCapture(e.pointerId);
+      try { zone.setPointerCapture(e.pointerId); } catch (err) { /* the finger is already gone */ }
       sid = e.pointerId; sx = e.clientX; sy = e.clientY;
       const r = zone.getBoundingClientRect();
       base.style.left = sx - r.left + 'px'; base.style.top = sy - r.top + 'px';

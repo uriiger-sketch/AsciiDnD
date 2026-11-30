@@ -61,6 +61,7 @@ npm run playtest     # a simple gunfighter plays chapter one start to finish in 
 npm run playtest -- --shots   # the same, saving a picture of every fight to shots/
 node scripts/stage.cjs 14 shots/falls.png          # jump to one stage and take a still
 node scripts/phoneshot.cjs                         # phone-sized stills of the HUD, talk, ledger
+node scripts/inputtest.cjs                         # real touches, keys and mouse against the controls
 npm run shot -- shots/out.png "shot=main&ui=0" 1280 720 3     # an engine still
 ```
 
@@ -107,7 +108,7 @@ src/engine/   atlas, glsl, terrain, batch, sculpt, shadows, sky, particles, text
 src/world/    land (terrain), props, town (buildings + signs), people, actors (horses), world
 src/game/     game (you, guns, camera), combat (enemies, bullets, dynamite), chapter1, ui, signs, sfx
 src/tour.js   the engine showcase        src/main.js   boot, title, mode switching
-scripts/      build, playtest, stage, phoneshot, shot, uitest, serve
+scripts/      build, playtest, inputtest, stage, phoneshot, shot, uitest, serve
 ```
 
 Writing more of the game: a chapter is one file like `src/game/chapter1.js`. It adds people

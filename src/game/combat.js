@@ -109,6 +109,7 @@ export class Combat {
     const l = Math.hypot(dx, dy, dz) || 1, err = o.err ?? 0.055, ang = Math.atan2(dz, dx) + (Math.random() - 0.5) * 2 * err + (o.off || 0), hd = Math.hypot(dx, dz), sp = o.speed || 34;
     this.bullets.push({ x, y, z, vx: Math.cos(ang) * (hd / l) * sp, vy: (dy / l) * sp + (Math.random() - 0.5) * err * sp, vz: Math.sin(ang) * (hd / l) * sp, team: a.team, dmg: o.dmg || 2, life: 2.4, src: a });
     for (let i = 0; i < 4; i++) g.particles.emit(KIND.muzzle, x, y, z, Math.cos(ang) * (3 + i * 3), 0.5, Math.sin(ang) * (3 + i * 3), 0.07 + i * 0.015, 0.8);
+    g.particles.emit(KIND.smoke, x, y, z, Math.cos(ang) * 1.5, 0.6, Math.sin(ang) * 1.5, 1.6 + Math.random(), 0.45);
     g.flash(x, y, z, 14, [3, 1.8, 0.7], 0.07);
     g.sfx('shot', Math.hypot(a.x - g.p.x, a.z - g.p.z));
     a.recoil = 1;
@@ -149,6 +150,7 @@ export class Combat {
     for (let i = 0; i < 40; i++) { const a = (i / 40) * TAU; P.emit(KIND.shock, x, y + 0.3, z, Math.cos(a) * 26, 0.4, Math.sin(a) * 26, 0.32, 1); }
     for (let i = 0; i < 14; i++) P.emit(KIND.soot, x + (Math.random() - 0.5) * 2, y + 1, z + (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, 2 + Math.random() * 3, (Math.random() - 0.5) * 2, 2.5 + Math.random() * 2.5, 1.2);
     for (let i = 0; i < 24; i++) P.emit(KIND.chips, x, y + 0.3, z, (Math.random() - 0.5) * 16, 3 + Math.random() * 9, (Math.random() - 0.5) * 16, 0.8 + Math.random() * 0.8, 1.2);
+    for (let i = 0; i < 18; i++) P.emit(KIND.ember, x + (Math.random() - 0.5) * 3, y + 0.5, z + (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 5, 2 + Math.random() * 5, (Math.random() - 0.5) * 5, 1.5 + Math.random() * 2, 1);
     g.flash(x, y + 1.5, z, 46, [7, 3.6, 1.2], 0.4);
     g.shake(Math.max(0.25, 1.3 - Math.hypot(x - g.p.x, z - g.p.z) * 0.04));
     g.sfx('boom', Math.hypot(x - g.p.x, z - g.p.z));

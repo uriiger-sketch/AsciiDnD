@@ -20,6 +20,6 @@ mkdirSync('dist', { recursive: true });
 writeFileSync('dist/artifact.html', fragment);
 writeFileSync(
   'index.html',
-  `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n</head>\n<body style="margin:0">\n${fragment}\n</body>\n</html>\n`
+  `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">\n</head>\n<body style="margin:0">\n${fragment}\n</body>\n</html>\n`
 );
 console.log(`built: index.html ${(fragment.length / 1024).toFixed(0)} KB`);

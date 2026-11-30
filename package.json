@@ -9,7 +9,8 @@
     "start": "node scripts/serve.mjs",
     "shot": "node scripts/shot.cjs",
     "uitest": "node scripts/uitest.cjs",
-    "playtest": "node scripts/playtest.cjs"
+    "playtest": "node scripts/playtest.cjs",
+    "inputtest": "node scripts/inputtest.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.24.0"

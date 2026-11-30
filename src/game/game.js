@@ -62,6 +62,9 @@ export class Game {
     this.dot = { x: 0, z: 0, yaw: 0, phase: 0, speed: 0, ent: this.entities.add({ template: T.dot, fill: 0.24, rim: 1, hidden: true }) };
     this.disturber = { x: 0, z: 0, radius: 1.6, strength: 1.1 };
     this.engine.disturbers.push(this.disturber);
+    // the grass parts for whoever is nearest you, too
+    this.wakes = Array.from({ length: 5 }, () => ({ x: 1e6, z: 1e6, radius: 1.4, strength: 1 }));
+    this.engine.disturbers.push(...this.wakes);
     this.birds = Array.from({ length: 11 }, (_, i) => ({ a: i * 0.7, r: 26 + (i % 4) * 9, h: 24 + (i % 5) * 6, s: 0.25 + (i % 3) * 0.06, f: i < 6 ? 0 : 1 }));
   }
 
@@ -96,7 +99,7 @@ export class Game {
     Object.assign(p, { hp: S.hp, max: S.max, dead: false, mounted: false, rollT: 0, rollCd: 0, inv: 0, fireCd: 0, reloadT: 0, healT: 0, slashT: 0, recoil: 0, flinch: 0, vx: 0, vz: 0 });
     this.combat.clear();
     this.fight = {}; this.lock = null; this.target = null; this.boss = null;
-    this.in.mx = 0; this.in.my = 0; this.in.fire = false;
+    this.in.mx = 0; this.in.my = 0; this.in.fire = false; this.fireBuf = 0; this.rollBuf = 0; this.fireOnce = false;
     this.floaters = []; this.barks = [];
     this.chapter.enter(isNew);
     if (S.pos) { p.x = S.pos[0]; p.z = S.pos[1]; p.yaw = S.yaw; }
@@ -272,7 +275,8 @@ export class Game {
 
   roll() {
     const p = this.p;
-    if (p.dead || this.busy || p.mounted || p.rollT > 0 || p.rollCd > 0 || p.healT > 0) return;
+    if (p.dead || this.busy || p.mounted || p.healT > 0) return;
+    if (p.rollT > 0 || p.rollCd > 0) { this.rollBuf = 0.22; return; }
     let [dx, dz] = this.moveDir();
     if (!dx && !dz) { dx = -Math.cos(p.yaw); dz = Math.sin(p.yaw); }
     p.rollDir = [dx, dz]; p.rollT = 0.44; p.inv = 0.36; p.rollCd = this.S.perks.feet ? 0.5 : 0.95;
@@ -378,13 +382,13 @@ export class Game {
 
   fire() {
     const p = this.p, S = this.S, w = GUNS[S.weapon], C = this.combat;
-    if (p.fireCd > 0 || p.rollT > 0 || p.healT > 0 || p.throwT > 0) return;
+    if (p.fireCd > 0 || p.rollT > 0 || p.healT > 0 || p.throwT > 0) return false;
     const tg = this.target, empty = !w.melee && !(S.loaded[S.weapon] > 0);
     if (w.melee || (empty && !(S.ammo[w.ammo] > 0))) return this.slash();
-    if (p.reloadT > 0) return;
-    if (empty) { this.reload(); return; }
+    if (p.reloadT > 0) return false;
+    if (empty) { this.reload(); return true; }
     p.fireCd = w.cd;
-    if (w.jam && Math.random() < w.jam) { this.sfx('click'); this.float(p.x, p.y + 2.3, p.z, 'jammed', RED); p.fireCd = 0.6; return; }
+    if (w.jam && Math.random() < w.jam) { this.sfx('click'); this.float(p.x, p.y + 2.3, p.z, 'jammed', RED); p.fireCd = 0.6; return true; }
     S.loaded[S.weapon]--;
     S.stats.shots++;
     const last = S.loaded[S.weapon] === 0;
@@ -412,18 +416,21 @@ export class Game {
     if (hitAny) S.stats.hits++;
     for (let i = 0; i < 6; i++) this.particles.emit(KIND.muzzle, o[0], o[1], o[2], (bx / bl) * (4 + i * 4), 0.6, (bz / bl) * (4 + i * 4), 0.06 + i * 0.014, w.pellets ? 1.3 : 0.9);
     this.flash(o[0], o[1], o[2], w.pellets ? 24 : 17, [4, 2.6, 1.1], 0.08);
+    this.particles.emit(KIND.smoke, o[0] + (bx / bl) * 0.5, o[1], o[2] + (bz / bl) * 0.5, (bx / bl) * 1.5, 0.6, (bz / bl) * 1.5, 1.6 + Math.random(), w.pellets ? 0.8 : 0.45);
     p.recoil = 1;
     this.shake(w.pellets ? 0.35 : w.dmg > 4 ? 0.3 : 0.14);
     this.sfx(w.snd);
     C.noise(p.x, p.z, 80);
+    return true;
   }
   slash() {
     const p = this.p, S = this.S;
-    if (p.slashT > 0 || p.fireCd > 0) return;
+    if (p.slashT > 0 || p.fireCd > 0) return false;
     p.slashT = 0.32; p.struck = false; p.fireCd = GUNS[S.knife ? 'knife' : 'fists'].cd;
     const t = this.target;
     if (t && Math.hypot(t.x - p.x, t.z - p.z) < 6) p.yaw = Math.atan2(-(t.z - p.z), t.x - p.x);
     this.sfx('swish');
+    return true;
   }
 
   // ------------------------------------------------------------------ solid things
@@ -495,6 +502,8 @@ export class Game {
         this.fight = {};
       }
       this.wasHot = C.hot;
+      const near = C.actors.filter((a) => !a.dead).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+      this.wakes.forEach((w, i) => { const a = near[i]; w.x = a ? a.x : 1e6; w.z = a ? a.z : 1e6; w.radius = a && a.k.mounted ? 3 : 1.4; });
     }
     this.pose(dt, time);
     this.people(dt, time);
@@ -556,6 +565,7 @@ export class Game {
     } else if (ml > 0.08 && p.healT <= 0) {
       speed = 5.9 * Math.min(1, ml) * (p.slashT > 0 ? 0.5 : 1);
       vx = (mx / ml) * speed; vz = (mz / ml) * speed;
+      if (speed > 4 && Math.random() < dt * 7) this.particles.emit(KIND.dust, p.x, p.y + 0.1, p.z, (Math.random() - 0.5) * 1.2, 0.4 + Math.random() * 0.5, (Math.random() - 0.5) * 1.2, 0.9, 0.6);
       if (!this.in.fire && !this.fireOnce && p.fireCd <= 0) p.yaw += angDiff(Math.atan2(-mz, mx), p.yaw) * Math.min(1, dt * 12);
     }
     if (vx || vz) {
@@ -567,9 +577,11 @@ export class Game {
     p.y = land.heightAt(p.x, p.z);
     this.disturber.x = p.x; this.disturber.z = p.z; this.disturber.radius = p.mounted ? 3.2 : 1.6;
     // trigger
-    if ((this.in.fire || this.fireOnce) && !p.dead) this.fire();
-    if (this.fireOnce && !this.in.fire) this.aimPt = null; // a tap is one shot at that spot, not a standing order
-    this.fireOnce = false;
+    // a tap is remembered for a moment, so one made mid-roll or mid-recoil still counts
+    if (this.fireOnce) { this.fireBuf = 0.35; this.fireOnce = false; }
+    if ((this.in.fire || this.fireBuf > 0) && !p.dead && this.fire()) { this.fireBuf = 0; if (!this.in.fire) this.aimPt = null; }
+    if (this.fireBuf > 0 && p.rollT <= 0) { this.fireBuf -= dt; if (this.fireBuf <= 0 && !this.in.fire) this.aimPt = null; } // waits out a roll
+    if (this.rollBuf > 0) { this.rollBuf -= dt; if (p.rollCd <= 0 && p.rollT <= 0) { this.rollBuf = 0; this.roll(); } }
     if (this.target && (this.in.fire || p.fireCd > 0 || p.reloadT > 0) && !p.mounted && p.rollT <= 0) p.yaw += angDiff(Math.atan2(-(this.target.z - p.z), this.target.x - p.x), p.yaw) * Math.min(1, dt * 14);
   }
 
