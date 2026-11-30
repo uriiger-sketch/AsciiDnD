@@ -94,7 +94,8 @@ async function start() {
       await game.ui.card({ kick: 'Chapter one', title: 'LEFT FOR DEAD', lines: 'First light, and a railroad you do not remember.\nNo horse. No gun. No hat.\nA mouth full of sand, and somebody ringing in your ears.', buttons: ['GET UP'] });
       game.ui.show(true);
       game.paused = false;
-      game.toast(coarse ? 'Left thumb moves. Drag the picture to look.' : 'WASD to move. Right-drag to look. E to talk.');
+      game.toast(coarse ? 'Left thumb moves and steers. Or tap the ground to walk there.' : 'WASD or arrows to move and steer. E to talk.');
+      setTimeout(() => game.active && game.toast('Tap <b>[ GO ]</b> on the objective to be taken to it.'), 5200);
     }
   }
   function toTour() {

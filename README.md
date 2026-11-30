@@ -46,10 +46,16 @@ the saddle, win at a quarter health ...) each earn a name and a lasting edge.
 Open `index.html` in a modern browser, desktop or phone. Progress is kept on the device; every
 stage and the approach to every fight is a checkpoint.
 
-- **touch:** left thumb moves, drag the picture to look, tap an enemy to mark them;
+- **getting about:** tap the ground and you walk there, round any building in the way; tap a
+  person to walk up and talk; tap `[ GO ]` on the objective (or press `T`) to be taken to it,
+  stopping short of a fight. Whistle and ride for the long hauls.
+- **touch:** the left thumb is a stick anywhere in the lower left: push to move, and sideways
+  also turns the view, so you steer as you go and forward is always where you are headed.
+  Drag the picture to look, tap an enemy to mark them;
   `FIRE` `ROLL` `LOAD` `SWAP` `HEAL` `DYN` and a context button (`TALK`, `RIDE`, `WHISTLE` ...)
-- **keys:** `W A S D` move, mouse aims and fires, right-drag looks, `Space` roll, `R` load,
-  `Q` swap, `H` heal, `G` dynamite, `E` act, `Esc` ledger and pause
+- **keys:** `W A S D` or the arrows move and steer (by key position, so any keyboard layout
+  works), mouse aims and fires, right-drag looks, `Space` roll, `R` load, `Q` swap, `H` heal,
+  `G` dynamite, `E` act, `T` go to the objective, `Esc` ledger and pause
 - **Tour the land** on the title screen is the engine showcase: ten camera set-ups, time of day, weather
 
 ## Build and test

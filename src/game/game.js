@@ -53,7 +53,7 @@ export class Game {
     this.things = []; this.npcs = {};
     this.floaters = []; this.barks = []; this.lights = [];
     this.active = false; this.busy = false; this.focus = null;
-    this.cam = { yaw: Math.PI / 2, pitch: 0.22, dist: 12 };
+    this.cam = { yaw: Math.PI / 2, pitch: 0.26, dist: 12 };
     this.in = { mx: 0, my: 0, fire: false };
     this.timeScale = 1; this.slowT = 0; this.shakeN = 0;
     this.p = { x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, phase: 0, gait: 0 };
@@ -99,7 +99,7 @@ export class Game {
     Object.assign(p, { hp: S.hp, max: S.max, dead: false, mounted: false, rollT: 0, rollCd: 0, inv: 0, fireCd: 0, reloadT: 0, healT: 0, slashT: 0, recoil: 0, flinch: 0, vx: 0, vz: 0 });
     this.combat.clear();
     this.fight = {}; this.lock = null; this.target = null; this.boss = null;
-    this.in.mx = 0; this.in.my = 0; this.in.fire = false; this.fireBuf = 0; this.rollBuf = 0; this.fireOnce = false;
+    this.in.mx = 0; this.in.my = 0; this.in.fire = false; this.fireBuf = 0; this.rollBuf = 0; this.fireOnce = false; this.walk = null;
     this.floaters = []; this.barks = [];
     this.chapter.enter(isNew);
     if (S.pos) { p.x = S.pos[0]; p.z = S.pos[1]; p.yaw = S.yaw; }
@@ -358,26 +358,138 @@ export class Game {
     const x = fx * i.my - fz * i.mx, z = fz * i.my + fx * i.mx, l = Math.hypot(x, z);
     return l > 1 ? [x / l, z / l] : [x, z];
   }
-  // a tap or click on the picture: pick the enemy under it, or shoot that way
-  pointAt(u, v, fire) {
-    const eng = this.engine, cam = eng.cam;
-    let best = null, bd = 0.07;
+  // A tap or click on the picture. An enemy under it is marked (and shot). Otherwise a mouse
+  // shoots at the spot, and a finger walks you there, or to the person or thing it touched.
+  pointAt(u, v, fire, walk = false) {
+    const eng = this.engine, cam = eng.cam, asp = eng.h / eng.w;
+    let best = null, bd = walk ? 0.09 : 0.07;
     for (const a of this.combat.foes()) {
       const s = cam.project([a.x, a.y + (a.k.h || 1.8) * 0.5, a.z]);
       if (!s) continue;
-      const d = Math.hypot(s[0] - u, (s[1] - v) * (eng.h / eng.w));
+      const d = Math.hypot(s[0] - u, (s[1] - v) * asp);
       if (d < bd) { bd = d; best = a; }
     }
-    if (best) { this.lock = best.id; this.target = best; this.aimPt = null; }
-    else {
-      const ty = Math.tan(cam.fovY / 2), tx = ty * (eng.w / eng.h), nx = (u * 2 - 1) * tx, ny = (v * 2 - 1) * ty;
-      const d = [cam.fwd[0] + cam.right[0] * nx + cam.up[0] * ny, cam.fwd[1] + cam.right[1] * nx + cam.up[1] * ny, cam.fwd[2] + cam.right[2] * nx + cam.up[2] * ny];
-      let t = 1, hit = null;
-      for (let i = 0; i < 300 && t < 400; i++) { const x = cam.eye[0] + d[0] * t, y = cam.eye[1] + d[1] * t, z = cam.eye[2] + d[2] * t; if (y < this.land.heightAt(x, z)) { hit = [x, y + 1.2, z]; break; } t += 0.5 + t * 0.03; }
-      this.aimPt = hit;
-      if (fire) this.lock = null;
+    if (best) { this.lock = best.id; this.target = best; this.aimPt = null; if (fire) this.fireOnce = true; return; }
+    if (walk && !this.combat.hot) {
+      let near = null, nd = 0.075;
+      for (const t of this.things) {
+        if (t.fighting || (t.show && !t.show(this))) continue;
+        const s = cam.project([t.x, this.land.heightAt(t.x, t.z) + (t.npc ? 1.1 : 0.6), t.z]);
+        if (!s) continue;
+        const d = Math.hypot(s[0] - u, (s[1] - v) * asp);
+        if (d < nd) { nd = d; near = t; }
+      }
+      if (near) { this.goThing(near); return; }
     }
-    if (fire) this.fireOnce = true;
+    // where the finger's ray meets the ground (or stops at a wall)
+    const ty = Math.tan(cam.fovY / 2), tx = ty * (eng.w / eng.h), nx = (u * 2 - 1) * tx, ny = (v * 2 - 1) * ty;
+    const d = [cam.fwd[0] + cam.right[0] * nx + cam.up[0] * ny, cam.fwd[1] + cam.right[1] * nx + cam.up[1] * ny, cam.fwd[2] + cam.right[2] * nx + cam.up[2] * ny];
+    let t = 1, hit = null, lx = cam.eye[0], lz = cam.eye[2];
+    for (let i = 0; i < 300 && t < 400; i++) {
+      const x = cam.eye[0] + d[0] * t, y = cam.eye[1] + d[1] * t, z = cam.eye[2] + d[2] * t, h = this.land.heightAt(x, z);
+      if (y < h) { hit = [x, y + 1.2, z]; break; }
+      if (this.blocked(x, y, z)) { hit = [lx, this.land.heightAt(lx, lz) + 1.2, lz]; break; }
+      lx = x; lz = z;
+      t += 0.5 + t * 0.03;
+    }
+    if (walk) { if (hit && Math.hypot(hit[0] - this.p.x, hit[2] - this.p.z) < 260) this.goTo(hit[0], hit[2]); return; }
+    this.aimPt = hit;
+    if (fire) { this.lock = null; this.fireOnce = true; }
+  }
+
+  // ------------------------------------------------------------------ walking to a place you chose
+  // does the straight line from a to b pass through any building (grown by m)?
+  crosses(ax, az, bx, bz, m = 0.5) {
+    for (const b of this.world.rects) {
+      const c = Math.cos(b.yaw), s = Math.sin(b.yaw);
+      const x0 = (ax - b.x) * c - (az - b.z) * s, z0 = (ax - b.x) * s + (az - b.z) * c;
+      const dx = (bx - b.x) * c - (bz - b.z) * s - x0, dz = (bx - b.x) * s + (bz - b.z) * c - z0, hw = b.hw + m, hd = b.hd + m;
+      let t0 = 0, t1 = 1;
+      if (Math.abs(dx) < 1e-9) { if (Math.abs(x0) >= hw) continue; } else { let a = (-hw - x0) / dx, e = (hw - x0) / dx; if (a > e) [a, e] = [e, a]; t0 = Math.max(t0, a); t1 = Math.min(t1, e); }
+      if (Math.abs(dz) < 1e-9) { if (Math.abs(z0) >= hd) continue; } else { let a = (-hd - z0) / dz, e = (hd - z0) / dz; if (a > e) [a, e] = [e, a]; t0 = Math.max(t0, a); t1 = Math.min(t1, e); }
+      if (t0 < t1 - 1e-6) return true;
+    }
+    return false;
+  }
+  // the corners worth steering by: every building's footprint, grown by your own width
+  corners() {
+    if (this._corners) return this._corners;
+    const out = [], R = 1.1;
+    for (const b of this.world.rects) {
+      const c = Math.cos(b.yaw), s = Math.sin(b.yaw);
+      for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const lx = sx * (b.hw + R), lz = sz * (b.hd + R), x = b.x + lx * c + lz * s, z = b.z - lx * s + lz * c;
+        const [cx, cz] = this.collide(x, z, 0.56);
+        if (Math.hypot(cx - x, cz - z) < 0.01) out.push([x, z]);
+      }
+    }
+    return (this._corners = out);
+  }
+  // the shortest way from here to there that goes round the buildings: [[x, z], ...]
+  route(x0, z0, x1, z1) {
+    [x0, z0] = this.collide(x0, z0, 0.56); [x1, z1] = this.collide(x1, z1, 0.56);
+    if (!this.crosses(x0, z0, x1, z1)) return [[x1, z1]];
+    const N = [[x0, z0], ...this.corners(), [x1, z1]], n = N.length, last = n - 1;
+    const dist = new Float64Array(n).fill(1e9), prev = new Int16Array(n).fill(-1), done = new Uint8Array(n);
+    dist[0] = 0;
+    for (;;) {
+      let u = -1;
+      for (let i = 0; i < n; i++) if (!done[i] && dist[i] < 1e9 && (u < 0 || dist[i] < dist[u])) u = i;
+      if (u < 0 || u === last) break;
+      done[u] = 1;
+      for (let v = 1; v < n; v++) {
+        if (done[v]) continue;
+        const d = dist[u] + Math.hypot(N[u][0] - N[v][0], N[u][1] - N[v][1]);
+        if (d < dist[v] && !this.crosses(N[u][0], N[u][1], N[v][0], N[v][1])) { dist[v] = d; prev[v] = u; }
+      }
+    }
+    if (prev[last] < 0) return [[x1, z1]]; // no way round found: go straight and let the walls decide
+    const out = [];
+    for (let v = last; v > 0; v = prev[v]) out.unshift(N[v]);
+    return out;
+  }
+  // o: { thing, stop (metres short of the end), auto (gives up when a fight starts) }
+  goTo(x, z, o = {}) {
+    const p = this.p;
+    if (p.dead || this.busy) return;
+    this.walk = { pts: this.route(p.x, p.z, x, z), i: 0, thing: o.thing || null, stop: o.stop ?? 0.5, auto: !!o.auto, t: 0, lx: p.x, lz: p.z };
+  }
+  goThing(t) {
+    const p = this.p, d = Math.hypot(p.x - t.x, p.z - t.z) || 1, k = Math.min(1.7, t.r * 0.55);
+    const [x, z] = this.collide(t.x + ((p.x - t.x) / d) * k, t.z + ((p.z - t.z) / d) * k, 0.56);
+    this.goTo(x, z, { thing: t, stop: 0.45, auto: true });
+  }
+  // walk (or ride) to wherever the objective points; stops well short of a fight
+  goObjective() {
+    const ob = this.chapter.objective(), p = this.p;
+    if (this.walk && this.walk.auto) { this.walk = null; return false; }
+    if (!ob.at || this.busy || p.dead || this.combat.hot) return false;
+    const thing = this.things.find((t) => !t.fighting && !(t.show && !t.show(this)) && Math.hypot(t.x - ob.at[0], t.z - ob.at[1]) < 1.5);
+    if (thing) this.goThing(thing);
+    else this.goTo(ob.at[0], ob.at[1], { stop: this.combat.alive('f') > 0 ? 38 : 2, auto: true });
+    return true;
+  }
+  // the next step of the walk, as a direction; ends it on arrival, or when something will not let you through
+  follow(dt) {
+    const w = this.walk, p = this.p, end = w.pts[w.pts.length - 1];
+    if (Math.hypot(end[0] - p.x, end[1] - p.z) < w.stop) return this.arrive(false);
+    if (w.auto && this.combat.hot) return this.arrive(true);
+    let [tx, tz] = w.pts[w.i];
+    while (w.i < w.pts.length - 1 && Math.hypot(tx - p.x, tz - p.z) < 1.0) [tx, tz] = w.pts[++w.i];
+    w.t += dt;
+    if (w.t > 0.7) { if (Math.hypot(p.x - w.lx, p.z - w.lz) < 0.45 && p.healT <= 0) return this.arrive(true); w.t = 0; w.lx = p.x; w.lz = p.z; }
+    const d = Math.hypot(tx - p.x, tz - p.z) || 1;
+    return [(tx - p.x) / d, (tz - p.z) / d];
+  }
+  arrive(gaveUp) {
+    const w = this.walk;
+    this.walk = null;
+    if (w.thing && !gaveUp) {
+      if (this.p.mounted) this.dismount();
+      const c = this.context();
+      if (c && c.thing === w.thing) c.run();
+    }
+    return [0, 0];
   }
 
   fire() {
@@ -553,7 +665,9 @@ export class Game {
     }
     // feet
     let [mx, mz] = this.moveDir();
-    const ml = Math.hypot(mx, mz);
+    let ml = Math.hypot(mx, mz);
+    if (ml > 0.2 || p.rollT > 0) this.walk = null; // your thumb outranks the plan
+    else if (this.walk) { [mx, mz] = this.follow(dt); ml = Math.hypot(mx, mz); }
     let speed = 0, vx = 0, vz = 0;
     if (p.rollT > 0) { p.rollT -= dt; speed = 11.5; vx = p.rollDir[0] * speed; vz = p.rollDir[1] * speed; }
     else if (p.mounted) {
@@ -643,9 +757,15 @@ export class Game {
   camera(dt) {
     const cam = this.engine.cam, p = this.p, fo = this.focus, hot = this.combat.hot;
     const sp = Math.hypot(p.vx, p.vz);
-    // drift round behind you when travelling, never in a fight, never right after you set it yourself
-    const free = performance.now() - (this.lastLook || 0) > 2200;
-    if (!fo && !hot && sp > 2 && free) this.cam.yaw += Math.sin(angDiff(Math.atan2(-p.vx, -p.vz), this.cam.yaw)) * (p.mounted ? 1.3 : 0.8) * dt;
+    const free = performance.now() - (this.lastLook || 0) > 1200, i = this.in;
+    if (!fo && !hot && free && !this.busy && !p.dead) {
+      if (this.walk) { if (sp > 2) this.cam.yaw += Math.sin(angDiff(Math.atan2(-p.vx, -p.vz), this.cam.yaw)) * 1.5 * dt; } // a walk you chose: come round behind
+      else if (Math.hypot(i.mx, i.my) > 0.25 && Math.abs(i.mx) > 0.2) {
+        // Sideways on the stick steers: the view turns with you, so forward is always where you are
+        // headed. Pulling back turns gently, so backing away does not spin you round.
+        this.cam.yaw -= ((i.mx - Math.sign(i.mx) * 0.2) / 0.8) * (p.mounted ? 1.5 : 1.9) * (i.my < -0.3 ? 0.5 : 1) * dt;
+      }
+    }
     // in a fight: if the one you are marking is off to the side or behind, come round to them
     const tg = this.target;
     if (!fo && hot && tg && free) {
@@ -687,6 +807,13 @@ export class Game {
     if (ob.at && !this.busy) {
       const [ox, oz] = ob.at, oy = land.heightAt(ox, oz), d = Math.hypot(ox - eye[0], oy - eye[1], oz - eye[2]);
       if (Math.hypot(ox - p.x, oz - p.z) > 4) { const sz = clamp(d * 0.04, 0.6, 12); text.line('!', ox, oy + 3 + sz * (0.9 + 0.18 * Math.sin(time * 4)), oz, sz, EMBER, { emis: 0.9, pull: 2 }); }
+    }
+    if (this.walk && !this.busy) {
+      const [wx, wz] = this.walk.pts[this.walk.pts.length - 1], wy = land.heightAt(wx, wz) + 0.14, r = 0.75 + 0.2 * Math.sin(time * 6);
+      if (this.walk.stop < 5) {
+        text.planar('x', [wx, wy, wz], [0, 1, 0], 0.9, EMBER, 1.1, false);
+        for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU + time; text.planar('.', [wx + Math.cos(a) * r, wy, wz + Math.sin(a) * r], [0, 1, 0], 0.7, EMBER, 0.9, false); }
+      }
     }
     // birds turning over the valley
     for (const b of this.birds) {

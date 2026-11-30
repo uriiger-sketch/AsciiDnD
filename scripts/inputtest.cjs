@@ -13,7 +13,7 @@ const boot = async (page) => {
   await page.evaluate(async () => { const g = window.__game; window.__pause = true; g.ui.auto = () => 0; await window.__mode.toGame(true); g.ui.auto = null; g.give('knife'); window.__step(0.05, 4); });
 };
 const frames = (page, n = 2) => page.evaluate((n) => window.__step(0.05, n * 5), n);
-const st = (page) => page.evaluate(() => { const g = window.__game, p = g.p; return { x: p.x, z: p.z, mx: g.in.mx, my: g.in.my, fire: g.in.fire, roll: p.rollT > 0 || p.rollCd > 0, slash: p.slashT > 0 || p.fireCd > 0, yaw: g.cam.yaw, dist: g.cam.dist, paused: !!g.paused, busy: g.busy, dlg: !document.getElementById('dlg').hidden, journal: !document.getElementById('journal').hidden, err: window.__error || null }; });
+const st = (page) => page.evaluate(() => { const g = window.__game, p = g.p; return { walk: g.walk ? (g.walk.auto ? 'auto' : 'tap') : null, stage: g.S.stage, x: p.x, z: p.z, mx: g.in.mx, my: g.in.my, fire: g.in.fire, roll: p.rollT > 0 || p.rollCd > 0, slash: p.slashT > 0 || p.fireCd > 0, yaw: g.cam.yaw, dist: g.cam.dist, paused: !!g.paused, busy: g.busy, dlg: !document.getElementById('dlg').hidden, journal: !document.getElementById('journal').hidden, err: window.__error || null }; });
 
 (async () => {
   const browser = await chromium.launch({ args });
@@ -51,13 +51,38 @@ const st = (page) => page.evaluate(() => { const g = window.__game, p = g.p; ret
     const y0 = (await st(page)).yaw;
     await touch('touchStart', [[220, 260]]); await touch('touchMove', [[250, 262]]); await touch('touchMove', [[300, 264]]); await touch('touchEnd', []);
     check(Math.abs((await st(page)).yaw - y0) > 0.2, 'dragging the picture turns the camera');
-    // walk up to Ezra and talk with the context button
-    await page.evaluate(() => { const g = window.__game, n = g.npcs.ezra; g.teleport(n.x + 1.5, n.z + 1.5); });
-    await frames(page, 2);
-    check(await page.evaluate(() => { const b = document.getElementById('bAct'); return !b.hidden && b.textContent === 'TALK'; }), 'the context button offers TALK');
-    await touch('touchStart', [await box('bAct')]); await touch('touchEnd', []);
+    // steering: sideways on the stick turns the view, straight ahead leaves it alone
+    await page.waitForTimeout(1300); // (a drag of the picture holds the camera for a moment)
+    let c0 = (await st(page)).yaw;
+    await touch('touchStart', [[90, 700]]); await touch('touchMove', [[90, 660]]); await touch('touchMove', [[90, 630]]);
+    await frames(page, 6);
+    check(Math.abs((await st(page)).yaw - c0) < 0.01, 'pushing straight ahead goes straight: the view holds');
+    await touch('touchMove', [[150, 700]]);
+    await frames(page, 4);
+    const turned = (await st(page)).yaw - c0;
+    check(turned < -0.5, `pushing right steers right (view turned ${turned.toFixed(2)})`);
+    await touch('touchMove', [[97, 640]]);
+    await frames(page, 1);
+    const snap = await st(page);
+    check(snap.mx === 0 && snap.my > 0.9, 'a thumb a little off straight still counts as straight');
+    await touch('touchEnd', []);
+    // tap the ground: you walk there
+    const g0 = await st(page);
+    await touch('touchStart', [[270, 330]]); await touch('touchEnd', []);
+    check((await st(page)).walk === 'tap', 'tapping the ground sets you walking');
+    await frames(page, 40);
+    const g1 = await st(page);
+    check(Math.hypot(g1.x - g0.x, g1.z - g0.z) > 5 && !g1.walk, `and you arrive (${Math.hypot(g1.x - g0.x, g1.z - g0.z).toFixed(1)} m away)`);
+    await touch('touchStart', [[80, 560]]); await touch('touchEnd', []);
+    check((await st(page)).walk === 'tap', 'a quick tap on the stick side of the screen walks too');
+    await frames(page, 20);
+    // [ GO ] on the objective: walk to Ezra and start talking
+    check(await page.evaluate(() => document.getElementById('objGo').textContent === '[ GO ]'), 'the objective offers [ GO ]');
+    await page.evaluate(() => document.getElementById('obj').click());
+    check((await st(page)).walk === 'auto', 'tapping it sets off for the objective');
+    for (let i = 0; i < 40 && !(await st(page)).busy; i++) await frames(page, 4);
     await page.waitForTimeout(400);
-    check((await st(page)).dlg, 'and opens the conversation');
+    check((await st(page)).dlg, 'and on arrival the conversation opens');
     for (let i = 0; i < 14 && (await st(page)).busy; i++) { await tap('dlgText'); await page.waitForTimeout(120); }
     const s2 = await page.evaluate(() => window.__game.S.stage);
     check(s2 === 1, 'tapping through it advances the story (stage ' + s2 + ')');
@@ -81,6 +106,16 @@ const st = (page) => page.evaluate(() => { const g = window.__game, p = g.p; ret
     const b = await st(page);
     await page.keyboard.up('w');
     check(b.my === 1 && Math.hypot(b.x - a.x, b.z - a.z) > 0.3, 'W walks');
+    await page.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: '\u05f3', bubbles: true })));
+    check((await st(page)).my === 1, 'the W key works whatever letter the layout prints on it');
+    await page.evaluate(() => dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: '\u05f3', bubbles: true })));
+    await page.keyboard.down('ArrowUp'); const au = await st(page); await page.keyboard.up('ArrowUp');
+    await page.keyboard.down('ArrowLeft'); const al = await st(page); await page.keyboard.up('ArrowLeft');
+    check(au.my === 1 && al.mx === -1 && (await st(page)).mx === 0, 'the arrow keys move too');
+    await page.keyboard.press('t');
+    check((await st(page)).walk === 'auto', 'T sets off for the objective');
+    await page.keyboard.press('t');
+    check(!(await st(page)).walk, 'and T again stops');
     await page.keyboard.press(' ');
     check((await st(page)).roll, 'SPACE rolls');
     await page.mouse.click(500, 300);

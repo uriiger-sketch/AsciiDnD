@@ -33,7 +33,46 @@ export class UI {
     const uv = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, 1 - (e.clientY - r.top) / r.height]; };
     const look = (dx, dy) => { g.cam.yaw -= dx * 0.0062; g.cam.pitch = clamp(g.cam.pitch + dy * 0.0042, 0.1, 1.15); g.lastLook = performance.now(); };
 
-    // the picture: drag to look, tap to pick a target and shoot; the mouse shoots where it points
+    // the stick: wherever the left thumb lands in the lower left of the picture. Past the rim the
+    // base follows the thumb, so reversing is always one short pull away; close to straight counts
+    // as straight.
+    const zone = $('stick'), nub = $('nub'), base = $('stickBase');
+    let sid = null, sx = 0, sy = 0, sT = 0, sMoved = false, sX0 = 0, sY0 = 0;
+    const R = 50, DEAD = 0.18;
+    const place = () => { const r = zone.getBoundingClientRect(); base.style.left = sx - r.left + 'px'; base.style.top = sy - r.top + 'px'; };
+    const stickMove = (e) => {
+      let dx = e.clientX - sx, dy = e.clientY - sy, l = Math.hypot(dx, dy);
+      if (Math.hypot(e.clientX - sX0, e.clientY - sY0) > 10) sMoved = true;
+      if (l > R) { sx += dx * (1 - R / l); sy += dy * (1 - R / l); dx *= R / l; dy *= R / l; l = R; place(); }
+      nub.style.transform = `translate(${dx}px, ${dy}px)`;
+      const m = l / R;
+      if (m < DEAD) { g.in.mx = 0; g.in.my = 0; }
+      else {
+        let a = Math.atan2(-dy, dx);
+        const q = Math.round(a / (Math.PI / 2)) * (Math.PI / 2);
+        if (Math.abs(a - q) < 0.26) a = q;
+        const k = Math.min(1, (m - DEAD) / 0.6);
+        g.in.mx = Math.abs(Math.cos(a)) < 1e-6 ? 0 : Math.cos(a) * k; g.in.my = Math.abs(Math.sin(a)) < 1e-6 ? 0 : Math.sin(a) * k;
+      }
+      this.touchMove = true;
+    };
+    const stickEnd = (e) => {
+      sid = null; g.in.mx = 0; g.in.my = 0; this.touchMove = false;
+      nub.style.transform = ''; base.classList.remove('on');
+      // a quick touch that never became a push is a tap on the picture under it
+      if (e.type === 'pointerup' && !sMoved && performance.now() - sT < 320 && this.live() && !g.busy) { const [u, v] = uv(e); g.pointAt(u, v, true, true); }
+    };
+    // a finger (never a mouse) that lands in the lower left of the picture is the stick
+    const stickStart = (e) => {
+      if (e.pointerType === 'mouse' || sid !== null || e.clientX > innerWidth * 0.5 || e.clientY < innerHeight * 0.34) return false;
+      sid = e.pointerId; sx = sX0 = e.clientX; sy = sY0 = e.clientY; sT = performance.now(); sMoved = false;
+      place();
+      base.classList.add('on');
+      stickMove(e);
+      return true;
+    };
+    // the picture: drag to look; tap an enemy to mark and shoot them, tap the ground to walk there;
+    // the mouse shoots where it points
     const pts = new Map();
     let pinch = 0;
     canvas.addEventListener('pointerdown', (e) => {
@@ -41,11 +80,13 @@ export class UI {
       if (this.advance()) return;
       if (g.busy) return;
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* the finger is already gone */ }
+      if (stickStart(e)) return;
       const mouse = e.pointerType === 'mouse';
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), moved: false, fire: mouse && e.button === 0, look: !mouse || e.button !== 0 });
       if (mouse && e.button === 0) { const [u, v] = uv(e); g.pointAt(u, v, true); g.in.fire = true; }
     });
     canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerId === sid) { if (this.live()) stickMove(e); return; }
       const p = pts.get(e.pointerId);
       if (!p || !this.live()) return;
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
@@ -59,47 +100,21 @@ export class UI {
       } else if (p.look && p.moved) look(dx, dy);
     });
     const up = (e) => {
+      if (e.pointerId === sid) { stickEnd(e); return; }
       const p = pts.get(e.pointerId);
       pts.delete(e.pointerId);
       pinch = 0;
       if (!p) return;
       if (p.fire) { g.in.fire = false; g.aimPt = null; return; }
-      if (!p.moved && performance.now() - p.t < 380 && this.live() && !g.busy) { const [u, v] = uv(e); g.pointAt(u, v, true); }
+      if (!p.moved && performance.now() - p.t < 380 && this.live() && !g.busy) { const [u, v] = uv(e); g.pointAt(u, v, true, true); }
     };
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('wheel', (e) => { if (!this.live()) return; e.preventDefault(); g.cam.dist = clamp(g.cam.dist * Math.exp(e.deltaY * 0.0012), 7, 26); }, { passive: false });
 
-    // the stick
-    const zone = $('stick'), nub = $('nub'), base = $('stickBase');
-    let sid = null, sx = 0, sy = 0;
-    const R = 46;
-    const stickMove = (e) => {
-      let dx = e.clientX - sx, dy = e.clientY - sy;
-      const l = Math.hypot(dx, dy);
-      if (l > R) { dx *= R / l; dy *= R / l; }
-      nub.style.transform = `translate(${dx}px, ${dy}px)`;
-      g.in.mx = dx / R; g.in.my = -dy / R;
-      this.touchMove = true;
-    };
-    const stickEnd = (e) => {
-      if (e.pointerId !== sid) return;
-      sid = null; g.in.mx = 0; g.in.my = 0; this.touchMove = false;
-      nub.style.transform = ''; base.classList.remove('on');
-    };
-    zone.addEventListener('pointerdown', (e) => {
-      if (!this.live() || sid !== null) return;
-      e.preventDefault();
-      try { zone.setPointerCapture(e.pointerId); } catch (err) { /* the finger is already gone */ }
-      sid = e.pointerId; sx = e.clientX; sy = e.clientY;
-      const r = zone.getBoundingClientRect();
-      base.style.left = sx - r.left + 'px'; base.style.top = sy - r.top + 'px';
-      base.classList.add('on');
-      stickMove(e);
-    });
-    zone.addEventListener('pointermove', (e) => { if (e.pointerId === sid) stickMove(e); });
-    zone.addEventListener('pointerup', stickEnd);
-    zone.addEventListener('pointercancel', stickEnd);
+    // nothing on this page should scroll, bounce or zoom under a thumb (lists and sliders excepted)
+    document.addEventListener('touchmove', (e) => { if (!(e.target.closest && e.target.closest('#journal, #shots, #weathers, input'))) e.preventDefault(); }, { passive: false });
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
 
     // the buttons
     const press = (id, down, upFn) => {
@@ -120,34 +135,39 @@ export class UI {
     $('dlg').addEventListener('click', (e) => { if (!e.target.closest('button')) this.advance(); });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    // keys
+    $('obj').addEventListener('click', () => { if (this.live() && !g.busy) g.goObjective(); });
+
+    // keys, by their place on the board and not the letter printed on them (so any layout works)
+    const held = (...c) => (c.some((k) => keys.has(k)) ? 1 : 0);
     const axes = () => {
       if (this.touchMove) return;
-      g.in.mx = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0);
-      g.in.my = (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0);
+      g.in.mx = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
+      g.in.my = held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown');
     };
     addEventListener('keydown', (e) => {
       if (!g.active) return;
-      const k = e.key.toLowerCase();
-      if (k === 'escape' || k === 'm') { this.menu(); return; }
+      const c = e.code;
+      if (c === 'Escape' || c === 'KeyM') { this.menu(); return; }
       if (g.paused) return;
       if (this.pending) {
-        if (this.pending.type === 'choose') this.pending.keys(k);
-        else if (k === ' ' || k === 'enter' || k === 'e' || k === 'f') { e.preventDefault(); this.advance(); }
+        if (this.pending.type === 'choose') this.pending.keys(c.startsWith('Digit') ? c.slice(5) : c.startsWith('Numpad') ? c.slice(6) : e.key);
+        else if (c === 'Space' || c === 'Enter' || c === 'KeyE' || c === 'KeyF') { e.preventDefault(); this.advance(); }
         return;
       }
-      if (e.repeat) { if (k === ' ') e.preventDefault(); return; }
-      keys.add(k);
+      if (c.startsWith('Arrow') || c === 'Space' || c === 'Tab') e.preventDefault();
+      if (e.repeat) return;
+      keys.add(c);
       axes();
-      if (k === ' ') { e.preventDefault(); g.roll(); }
-      else if (k === 'r') g.reload();
-      else if (k === 'e' || k === 'f') g.act();
-      else if (k === 'q' || k === 'tab') { e.preventDefault(); g.swap(); }
-      else if (k === 'h') g.heal();
-      else if (k === 'g') g.throwDyn();
-      else if (k === 'j' || k === 'enter') g.in.fire = true;
+      if (c === 'Space') g.roll();
+      else if (c === 'KeyR') g.reload();
+      else if (c === 'KeyE' || c === 'KeyF') g.act();
+      else if (c === 'KeyQ' || c === 'Tab') g.swap();
+      else if (c === 'KeyH') g.heal();
+      else if (c === 'KeyG') g.throwDyn();
+      else if (c === 'KeyT') g.goObjective();
+      else if (c === 'KeyJ' || c === 'Enter') g.in.fire = true;
     });
-    addEventListener('keyup', (e) => { const k = e.key.toLowerCase(); keys.delete(k); axes(); if (k === 'j' || k === 'enter') g.in.fire = false; });
+    addEventListener('keyup', (e) => { keys.delete(e.code); axes(); if (e.code === 'KeyJ' || e.code === 'Enter') g.in.fire = false; });
     addEventListener('blur', () => { keys.clear(); g.in.mx = 0; g.in.my = 0; g.in.fire = false; });
   }
 
@@ -163,8 +183,6 @@ export class UI {
   hud(g, ctx, ob, boss) {
     const now = performance.now(), dt = Math.min(0.1, (now - this.tLast) / 1000);
     this.tLast = now;
-    if (this.keys.has('arrowleft')) { g.cam.yaw += dt * 2; g.lastLook = now; }
-    if (this.keys.has('arrowright')) { g.cam.yaw -= dt * 2; g.lastLook = now; }
     const S = g.S, p = g.p, w = GUNS[S.weapon];
     // where to
     let way = '';
@@ -175,6 +193,7 @@ export class UI {
     }
     this.set('objText', ob.text);
     this.set('objWay', way);
+    this.set('objGo', !ob.at || g.combat.hot || way === 'here' ? '' : g.walk && g.walk.auto ? '[ STOP ]' : '[ GO ]');
     // you
     const hp = Math.max(0, Math.ceil(p.hp));
     this.set('hpOn', '#'.repeat(hp), p.hp <= p.max * 0.25 ? 'low' : '');
@@ -314,8 +333,9 @@ export class UI {
       box.appendChild(r);
     }
     h('HANDS');
-    p('Touch: left thumb moves. Drag the picture to look. Tap one of them to choose your target. FIRE shoots whoever is marked [ ].');
-    p('Keys: WASD move, mouse aims and fires, right-drag looks, SPACE roll, R load, Q swap, H heal, G dynamite, E act.');
+    p('Touch: the left thumb moves you; pushing it sideways also turns the view, so you steer as you go. Or tap the ground and you walk there, round any building in the way. Tap [ GO ] on the objective to be taken to it. Drag the picture to look.');
+    p('Tap one of them to choose your target. FIRE shoots whoever is marked [ ].');
+    p('Keys: WASD or the arrows move and steer, mouse aims and fires, right-drag looks, SPACE roll, R load, Q swap, H heal, G dynamite, E act, T go to the objective.');
     p('A red line, a ring or a lane on the ground is a promise. Be somewhere else when it is kept.');
     const row = el('div', 'rowb');
     const btn = (label, run) => { const b = el('button', '', label); b.addEventListener('click', () => run(b)); row.appendChild(b); };
