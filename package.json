@@ -1,7 +1,7 @@
 {
   "name": "sundown-ascii-engine",
   "version": "0.1.0",
-  "description": "SUNDOWN - an alphabet western drawn entirely in ASCII, on a light-reactive 3D glyph engine (WebGL2).",
+  "description": "SUNDOWN - a real-time western drawn entirely in ASCII, on a light-reactive 3D glyph engine (WebGL2).",
   "type": "module",
   "private": true,
   "scripts": {

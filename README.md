@@ -1,47 +1,55 @@
 # SUNDOWN
 
-**An alphabet western.** A role-playing game drawn entirely in the 95 printable ASCII characters,
-in a real 3D world lit by sun, moon and firelight. WebGL2, no dependencies, one HTML file.
+**A western in 95 characters.** A real-time action game drawn entirely in the printable ASCII
+set, in a 3D world lit by sun, moon, muzzle flash and firelight. WebGL2, no dependencies, one
+HTML file.
 
-## The idea
+## Chapter one: LEFT FOR DEAD
 
-The world is set in type, so the game takes that literally.
+Silas Crowe's gang took your horse, your gun and your name, and left you by the rails. You start
+with your boots. About 30 to 45 minutes, seventeen stages, seven fights, each with its own hour
+and sky:
 
-- **Your letters are everything you have.** They are your inventory, your skills and your voice.
-  A word can be used only if you can spell it from the letters in your case. You arrive with no
-  letters at all; the stationmaster writes you down as `NOBODY`, and those six letters are your
-  whole character sheet: `NO`, `NOD`, `DO`, `BOO`, `BOND`.
-- **A thing is what its sign says.** Letters on signs are real objects. Somebody has stolen the W
-  off the `WELL`, so it is an `ELL` (a measure of cloth) and gives no water. `MEND` a letter back
-  and the thing becomes itself again. `PRY` one off and it becomes something else: take the G
-  off `FEED & GRAIN` and it rains.
-- **Quests are spelling problems with consequences.** Earn the letters for a word, find the
-  missing letter, decide whose sign to spoil. Every stolen letter is noticed, and you can give
-  letters out of your own name.
+1. **Dawn mist, the rails.** A skinning knife and three coyotes.
+2. **Morning, the corral.** A rusty .45 that sticks, a pack, and the big yellow one leading it.
+3. **Noon dust, Main Street.** Your first gunfight: knife men and gunmen outside the saloon.
+4. **Night, Crowe's camp.** Go in unseen; a rifleman on the rise, a dynamiter, powder kegs by the fire.
+5. **Storm, the ford.** Riders. Lightning.
+6. **Mist, the falls.** Riflemen in the rocks above the pool, and the mesa people's stolen herd.
+7. **Sundown, Main Street.** Three waves out of the setting sun, then Silas Crowe.
 
-## Chapter one: NOBODY
+Between them: Dot the grey mare (ride her, whistle for her), a sheriff who is sixty-one, a store,
+a doctor, a saloon that trades in advice, Grey Heron and Dawn Runner of the mesa, a well, a bell
+you probably should not ring, and coyotes in the open country.
 
-About 20 to 30 minutes. It grows from a one-word errand to a town-sized problem:
+### Fighting
 
-1. Arrive with nothing. Get a name of sorts.
-2. Scare the crows off the oats (`BOO`).
-3. The `ELL`: earn `MEND` from the smith, ask a widow for a W, bring the well back.
-4. The `SALON`: with a question mark you can finally ask things. Find who has the O, or give one
-   of your own and become `NOBDY`.
-5. Fire at the livery. Buckets will not do it.
-6. A man in black takes the S off `SUNDOWN`. In a town called `UNDOWN`, the sun cannot set.
+Everything dangerous announces itself in glyphs before it lands, and the fight is about reading
+those and not being there:
 
-Along the way: a dead man's hat, a tip jar nobody is watching, a store that sells consonants,
-a paper you cannot read until you can spell `READ`, and words nobody teaches you
-(`YODEL`, `BOOM`, `POEM`, `NAP`, `PRAY` ...). Tap your letters to try any word.
+- a rifleman's **red line** tracks you, turns white, and then is a bullet
+- dynamite lands in a **ring** with a number counting down in it
+- a rider marks the **lane** before the charge
+- bullets are slow enough to see and a **roll** goes clean through them (not through a blast)
+- gunmen fire six and then fumble; knife men wind up; coyotes crouch before they spring
+- **red kegs** take everything near them when shot
+- hitting someone who has not seen you counts for more, and they see less far at night
+
+You aim by marking: hold FIRE to shoot whoever is in the `[ ]`, or tap an enemy to choose. Moving
+spreads your shots; standing still gets you hit. Six rounds, then you are loading.
+
+**What you do, you become.** Eight deeds (reload under fire, kill with the last round, kill from
+the saddle, win at a quarter health ...) each earn a name and a lasting edge.
 
 ## Play
 
-Open `index.html` in a modern browser, desktop or phone. Progress is kept on the device.
+Open `index.html` in a modern browser, desktop or phone. Progress is kept on the device; every
+stage and the approach to every fight is a checkpoint.
 
-- tap or click the ground to walk, tap a person or thing to go to it, drag to look, pinch or scroll to zoom
-- keyboard: `W A S D` walk, `E` / `Space` talk and continue, `1`-`9` choose, `J` journal
-- **UPPERCASE** actions are words you must be able to spell; lowercase ones are free
+- **touch:** left thumb moves, drag the picture to look, tap an enemy to mark them;
+  `FIRE` `ROLL` `LOAD` `SWAP` `HEAL` `DYN` and a context button (`TALK`, `RIDE`, `WHISTLE` ...)
+- **keys:** `W A S D` move, mouse aims and fires, right-drag looks, `Space` roll, `R` load,
+  `Q` swap, `H` heal, `G` dynamite, `E` act, `Esc` ledger and pause
 - **Tour the land** on the title screen is the engine showcase: ten camera set-ups, time of day, weather
 
 ## Build and test
@@ -49,8 +57,10 @@ Open `index.html` in a modern browser, desktop or phone. Progress is kept on the
 ```
 npm install
 npm run build        # writes index.html (standalone) and dist/artifact.html (body fragment)
-npm run playtest     # plays chapter one start to finish in headless Chromium, 20 checks
-npm run playtest -- --shots   # the same, saving pictures to shots/
+npm run playtest     # a simple gunfighter plays chapter one start to finish in headless Chromium
+npm run playtest -- --shots   # the same, saving a picture of every fight to shots/
+node scripts/stage.cjs 14 shots/falls.png          # jump to one stage and take a still
+node scripts/phoneshot.cjs                         # phone-sized stills of the HUD, talk, ledger
 npm run shot -- shots/out.png "shot=main&ui=0" 1280 720 3     # an engine still
 ```
 
@@ -82,26 +92,31 @@ carries a container set-up for Railway:
 6. **Sculpted glyph objects.** Shapes are soft unions of distance-field primitives baked into a
    one-voxel shell of glyph cards with normals, ambient occlusion and bone indices.
 7. **Architecture is typeset** in three sizes; the shader shows whichever is legible.
-8. **Live text.** Signs, names, flying letters and shouted words are written into the world
-   every frame by the same shaders, which is what lets the game take letters off walls.
+8. **Live text.** Signs, names, shouted words, damage, aim lines, blast rings and charge lanes
+   are written into the world every frame by the same shaders as everything else.
 9. **The sky is a terminal**: a grid of cells with a sun of `@#O`, a phased moon, stars, clouds.
 10. Order-independent ink (`MAX` blend), HDR bloom, light shafts, heat shimmer, filmic grade.
+11. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
+    their own glyphs, short-lived lights for muzzle flashes and blasts, tracers, shock rings,
+    camera shake, a slow-motion sepia beat on the last kill of a fight.
 
 ## Layout
 
 ```
 src/engine/   atlas, glsl, terrain, batch, sculpt, shadows, sky, particles, text, post, atmosphere
 src/world/    land (terrain), props, town (buildings + signs), people, actors (horses), world
-src/game/     letters (type case + lexicon), signs (editable signs), ui, game (core), chapter1, sfx
+src/game/     game (you, guns, camera), combat (enemies, bullets, dynamite), chapter1, ui, signs, sfx
 src/tour.js   the engine showcase        src/main.js   boot, title, mode switching
-scripts/      build, playtest, shot, uitest, phoneshot
+scripts/      build, playtest, stage, phoneshot, shot, uitest, serve
 ```
 
 Writing more of the game: a chapter is one file like `src/game/chapter1.js`. It adds people
-(`g.addNpc`), things (`g.addThing` with a `verbs` table keyed by word), reacts to signs changing
-(`signChanged`), and reports the current objective. Words that work anywhere go in its `words`
-table; their descriptions go in `LEX` in `letters.js`.
+(`g.addNpc`) and things to use (`g.addThing`), lists each stage's hour, sky and fight (who
+spawns where), says what the objective is, and advances with `g.stage(n)`. New enemies are a
+row in `ENEMY` plus a brain method in `src/game/combat.js`.
 
-Verified in headless Chromium on a software rasteriser: the automated playthrough passes and
-there are no console errors. Not yet measured on physical phones or desktop GPUs; the page
-lowers resolution, then glyph density, if the frame rate drops.
+Verified in headless Chromium on a software rasteriser: the automated playthrough reaches the
+end of the chapter and there are no console errors. The test gunfighter is deliberately
+imperfect and usually dies one to four times on the way. Not yet played by hand on a physical
+phone or measured on desktop GPUs; the page lowers resolution, then glyph density, if the frame
+rate drops.

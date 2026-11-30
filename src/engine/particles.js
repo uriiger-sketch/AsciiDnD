@@ -159,6 +159,15 @@ export const KIND = {
   smoke: { glyphs: gl_('~sS%&@'), sequence: true, colors: [[0.5, 0.42, 0.36, 0], [0.42, 0.4, 0.4, 0.5], [0.34, 0.34, 0.36, 0.3], [0.3, 0.3, 0.32, 0]], size: [0.35, 1.5], gravity: -1.0, drag: 0.5, wind: 1.0, turb: 2, lit: true },
   dust: { glyphs: gl_('.,:;*%'), colors: [[0.62, 0.48, 0.33, 0.0], [0.62, 0.48, 0.33, 0.85], [0.6, 0.47, 0.34, 0]], size: [0.25, 0.85], gravity: -0.25, drag: 2.2, wind: 0.5, turb: 1.5, lit: true },
   spray: { glyphs: gl_(".'*+:"), colors: [[1.0, 1.2, 1.4, 0.9], [0.8, 1.0, 1.25, 0.6], [0.6, 0.8, 1.0, 0]], size: [0.3, 0.6], gravity: 2.2, drag: 1.2, wind: 0.4, turb: 2, lit: true },
+  tracer: { glyphs: gl_('*+'), colors: [[7, 6, 3.4, 1], [3.5, 2.2, 0.8, 0.7], [1, 0.4, 0.1, 0]], size: [0.36, 0.1], gravity: 0, drag: 0, wind: 0, additive: true },
+  muzzle: { glyphs: gl_('*#W@'), colors: [[9, 8, 5, 1], [5, 2.5, 0.6, 0.7], [1, 0.3, 0.05, 0]], size: [0.95, 0.25], gravity: 0, drag: 7, wind: 0, additive: true },
+  chips: { glyphs: gl_("',`/\\"), colors: [[0.85, 0.7, 0.48, 1], [0.75, 0.6, 0.42, 1], [0.6, 0.5, 0.35, 0]], size: [0.24, 0.16], gravity: 9, drag: 0.5, wind: 0.1, lit: true, bounce: true },
+  blood: { glyphs: gl_('.,:'), colors: [[0.8, 0.07, 0.05, 1], [0.6, 0.05, 0.04, 1], [0.4, 0.03, 0.02, 0]], size: [0.22, 0.14], gravity: 9, drag: 0.8, wind: 0, lit: true, bounce: true },
+  fireball: { glyphs: gl_('@#W&%*'), sequence: true, colors: [[10, 9, 6, 1], [8, 4, 0.9, 1], [3, 0.9, 0.1, 0.8], [0.6, 0.15, 0.03, 0]], size: [1.7, 0.8], gravity: -2.6, drag: 2.6, wind: 0.2, turb: 5, additive: true },
+  shock: { glyphs: gl_('()O0'), colors: [[6, 5, 3.6, 0.9], [2.2, 1.6, 1.0, 0.5], [0.5, 0.4, 0.3, 0]], size: [0.6, 1.0], gravity: 0, drag: 3.2, wind: 0, additive: true },
+  soot: { glyphs: gl_('~sS%&@#'), sequence: true, colors: [[0.22, 0.2, 0.18, 0], [0.17, 0.16, 0.16, 0.85], [0.15, 0.15, 0.16, 0.5], [0.12, 0.12, 0.13, 0]], size: [0.8, 3.2], gravity: -1.7, drag: 0.6, wind: 1, turb: 2, lit: true },
+  coin: { glyphs: gl_('$'), colors: [[4, 3.2, 0.8, 1], [3, 2.4, 0.5, 1], [2, 1.5, 0.3, 0]], size: [0.5, 0.3], gravity: -2.4, drag: 1, wind: 0, additive: true },
+  heal: { glyphs: gl_('+'), colors: [[1.5, 4, 1.8, 1], [1, 3, 1.2, 0.8], [0.4, 1.5, 0.5, 0]], size: [0.4, 0.25], gravity: -2.2, drag: 1.5, wind: 0, additive: true },
   spark: { glyphs: gl_('*+x'), colors: [[4, 3.6, 2.4, 1], [3, 1.6, 0.4, 0.8], [1, 0.3, 0.05, 0]], size: [0.2, 0.1], gravity: 9, drag: 0.4, wind: 0.1, additive: true, bounce: true },
 };
 

@@ -8,8 +8,8 @@ import { KIND } from '../engine/particles.js';
 import * as P from './props.js';
 
 const SOLID = FLAG.RAMP | FLAG.CONTOUR;
-const B = { body: 0, neck: 1, head: 2, tail: 3, flU: 4, flL: 5, frU: 6, frL: 7, hlU: 8, hlL: 9, hrU: 10, hrL: 11, torso: 12, rhead: 13, laU: 14, laL: 15, raU: 16, raL: 17 };
-const PIV = {
+export const B = { body: 0, neck: 1, head: 2, tail: 3, flU: 4, flL: 5, frU: 6, frL: 7, hlU: 8, hlL: 9, hrU: 10, hrL: 11, torso: 12, rhead: 13, laU: 14, laL: 15, raU: 16, raL: 17 };
+export const PIV = {
   body: [0, 1.25, 0], neck: [0.62, 1.42, 0], head: [1.1, 2.0, 0], tail: [-0.94, 1.45, 0],
   flU: [0.58, 1.15, 0.2], flL: [0.6, 0.62, 0.2], frU: [0.58, 1.15, -0.2], frL: [0.6, 0.62, -0.2],
   hlU: [-0.6, 1.2, 0.21], hlL: [-0.74, 0.66, 0.21], hrU: [-0.6, 1.2, -0.21], hrL: [-0.74, 0.66, -0.21],

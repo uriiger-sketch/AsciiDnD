@@ -1,229 +1,191 @@
-// The game core: the player, the townsfolk, the things you can face and the words you can
-// use on them. Chapter content lives in chapter1.js; this file knows nothing of the story.
+// The game core: you (on foot or mounted), your guns, the camera, the people you can talk to,
+// and the glue between the fight simulation, the story and the screen.
 
-import { TypeCase, LEX } from './letters.js';
-import { Signs } from './signs.js';
-import { UI } from './ui.js';
 import { Template } from '../engine/batch.js';
-import { person, posePerson } from '../world/people.js';
+import { KIND } from '../engine/particles.js';
 import { m4, clamp, lerp, TAU } from '../engine/math.js';
+import { person, posePerson } from '../world/people.js';
+import { horseAndRider, poseHorse } from '../world/actors.js';
+import { coyote, LOOKS } from '../world/creatures.js';
+import { barrel } from '../world/props.js';
+import { Combat, ENEMY } from './combat.js';
+import { UI } from './ui.js';
 
-const SAVE_KEY = 'sundown.chapter1.v1';
-const EMBER = [1.0, 0.55, 0.18], CREAM = [0.94, 0.88, 0.74];
+const SAVE_KEY = 'sundown.leftfordead.v1';
+const EMBER = [1.0, 0.55, 0.18], CREAM = [0.94, 0.88, 0.74], GOLD = [1, 0.85, 0.3], GREEN = [0.6, 1, 0.6], RED = [1, 0.3, 0.2];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const angDiff = (a, b) => { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
+const _r = m4.create();
 
-export function hasSave() {
-  try { return !!localStorage.getItem(SAVE_KEY); } catch (e) { return false; }
-}
+export const GUNS = {
+  fists: { name: 'FISTS', melee: 1, dmg: 1, cd: 0.45 },
+  knife: { name: 'KNIFE', melee: 1, dmg: 3, cd: 0.48 },
+  rusty: { name: 'RUSTY .45', mag: 5, dmg: 3, cd: 0.42, spread: 0.06, range: 60, reload: 1.9, ammo: 'b', jam: 0.06, snd: 'shot' },
+  colt: { name: 'PEACEMAKER', mag: 6, dmg: 3, cd: 0.3, spread: 0.036, range: 75, reload: 1.45, ammo: 'b', snd: 'shot' },
+  shotgun: { name: 'COACH GUN', mag: 2, dmg: 2, pellets: 7, cd: 0.45, spread: 0.11, range: 28, reload: 1.8, ammo: 's', snd: 'boom2' },
+  rifle: { name: 'WINCHESTER', mag: 8, dmg: 6, cd: 0.75, spread: 0.009, range: 170, reload: 2.2, ammo: 'b', snd: 'rifle' },
+};
+export const DEEDS = [
+  { id: 'quick', name: 'QUICK HANDS', need: 10, count: 'reloads', what: 'reload in a fight', gives: 'Reloading is a third faster.' },
+  { id: 'close', name: 'CLOSE WORK', need: 5, count: 'knifeKills', what: 'kill with the knife', gives: 'Knife does +2.' },
+  { id: 'eye', name: 'DEAD EYE', need: 6, count: 'longKills', what: 'kill from 25 yards or more', gives: 'Your shots fly truer.' },
+  { id: 'last', name: 'LAST ROUND', need: 4, count: 'lastKills', what: 'kill with your final round', gives: 'The last round in the gun hits twice as hard.' },
+  { id: 'feet', name: 'LIGHT FEET', need: 10, count: 'dodges', what: 'dodge a marked attack or a bullet', gives: 'ROLL comes back twice as fast.' },
+  { id: 'hard', name: 'HARD TO KILL', need: 3, count: 'closeCalls', what: 'win a fight at a quarter health', gives: 'Once a fight, a killing blow leaves you at 1.' },
+  { id: 'powder', name: 'POWDER MONKEY', need: 4, count: 'blastKills', what: 'kill with an explosion', gives: 'Your blasts do +2.' },
+  { id: 'horse', name: 'HORSEMAN', need: 5, count: 'rideKills', what: 'kill from the saddle', gives: 'No penalty for shooting mounted.' },
+];
+
+export function hasSave() { try { return !!localStorage.getItem(SAVE_KEY); } catch (e) { return false; } }
 
 export class Game {
   constructor(ctx) {
-    Object.assign(this, ctx); // engine, land, world, entities, particles, weather, text, sfx
-    this.signs = new Signs(ctx.world.signs);
-    this.tc = new TypeCase();
-    this.things = [];
-    this.npcs = {};
-    this.floaters = [];
-    this.barks = [];
-    this.active = false;
-    this.busy = false;
-    this.focus = null;
-    this.cam = { yaw: Math.PI / 2, pitch: 0.4, dist: 17 };
-    this.keys = new Set();
-    this.target = null;
-    this.timeRate = 1 / 110; // game hours per second
-    this.hourCap = 24;
-    this.S = null;
-    this.ui = new UI({
-      verb: (w) => this.speak(w),
-      speak: (w) => this.speak(w),
-      free: (a) => { if (!this.busy) this.run(() => a.run(this, this.target)); },
-      menu: () => this.openJournal(),
-    });
-    const gl = this.engine.gl;
-    const look = { shirt: 0xe6dcc2, pants: 0x7a6248, bandana: 0xc8362c, hair: 0x2a2019 };
-    this.tplBare = new Template(gl, person({ ...look, seed: 1 }), 21);
-    this.tplHat = new Template(gl, person({ ...look, hat: 'wide', hatCol: 0x5a4632, seed: 1 }), 22);
-    this.player = { x: 0, z: 0, y: 0, yaw: 0, phase: 0, gait: 0, dest: null, destThing: null, gesture: null, gestureT: 0, stuck: 0,
-      ent: this.entities.add({ template: this.tplBare, fill: 0.34, minPx: 7 }), disturber: { x: 0, z: 0, radius: 1.5, strength: 1.0 } };
-    this.player.ent.hidden = true;
-    this.engine.disturbers.push(this.player.disturber);
-    this._bindInput();
+    Object.assign(this, ctx); // engine, land, world, entities, particles, weather, text, sfx, signs
+    const gl = this.engine.gl, T = (this.T = {});
+    for (const k of ['you0', 'you', 'thug', 'gunman', 'rifle', 'dyn', 'crowe']) T[k] = new Template(gl, person({ ...LOOKS[k], seed: 5 + k.length }), 20 + k.length);
+    T.coyote = new Template(gl, coyote(), 31);
+    T.rider = new Template(gl, horseAndRider(0x2a2224, [0x1c1816, 0x8a3428, 0x1c1816], { shirt: 0x4a3a2e, bandana: 0xb02c22, hatCol: 0x1c1816 }), 32);
+    T.ride = new Template(gl, horseAndRider(0x9a8f80, null, { shirt: 0xe6dcc2, bandana: 0xc8362c, hatCol: 0x6a5238 }), 33);
+    T.dot = new Template(gl, horseAndRider(0x9a8f80, null, { rider: false }), 34);
+    T.keg = new Template(gl, barrel(), 35);
+    this.combat = new Combat(this, T);
+    this.ui = new UI(this);
+    this.things = []; this.npcs = {};
+    this.floaters = []; this.barks = []; this.lights = [];
+    this.active = false; this.busy = false; this.focus = null;
+    this.cam = { yaw: Math.PI / 2, pitch: 0.22, dist: 12 };
+    this.in = { mx: 0, my: 0, fire: false };
+    this.timeScale = 1; this.slowT = 0; this.shakeN = 0;
+    this.p = { x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, phase: 0, gait: 0 };
+    this.ent = this.entities.add({ template: T.you0, fill: 0.36, rim: 1.4, minPx: 8, hidden: true });
+    this.rideEnt = this.entities.add({ template: T.ride, fill: 0.3, rim: 1.2, minPx: 8, hidden: true });
+    this.dot = { x: 0, z: 0, yaw: 0, phase: 0, speed: 0, ent: this.entities.add({ template: T.dot, fill: 0.24, rim: 1, hidden: true }) };
+    this.disturber = { x: 0, z: 0, radius: 1.6, strength: 1.1 };
+    this.engine.disturbers.push(this.disturber);
+    this.birds = Array.from({ length: 11 }, (_, i) => ({ a: i * 0.7, r: 26 + (i % 4) * 9, h: 24 + (i % 5) * 6, s: 0.25 + (i % 3) * 0.06, f: i < 6 ? 0 : 1 }));
   }
 
-  // ------------------------------------------------------------------ building the cast
+  // ------------------------------------------------------------------ people and places you can use
   addNpc(o) {
-    const n = Object.assign({ yaw: 0, phase: 0, gait: 0, gesture: null, idle: null, path: null, speaking: 0, seed: this.things.length, r: 3.4, label: 2.1 }, o);
-    n.template = new Template(this.engine.gl, person({ ...o.look, seed: 30 + this.things.length }), 40 + this.things.length);
-    n.ent = this.entities.add({ template: n.template, fill: 0.2, minPx: 7 });
-    n.ent.hidden = true;
+    const n = Object.assign({ yaw: 0, phase: 0, gait: 0, r: 3.2, seed: this.things.length, npc: true }, o);
+    n.ent = this.entities.add({ template: new Template(this.engine.gl, person({ ...o.look, seed: 30 + this.things.length }), 40 + this.things.length), fill: 0.22, rim: 0.9, minPx: 7, hidden: true });
     n.home = [n.x, n.z, n.yaw];
-    n.npc = true;
     this.npcs[n.id] = n;
     this.things.push(n);
     return n;
   }
-  addThing(o) {
-    const t = Object.assign({ r: 3.2, label: 1.4 }, o);
-    this.things.push(t);
-    return t;
-  }
-  thing(id) { return this.things.find((t) => t.id === id); }
+  addThing(o) { const t = Object.assign({ r: 3 }, o); this.things.push(t); return t; }
 
-  // ------------------------------------------------------------------ state
-  newState() {
-    return { ch: 0, flags: {}, known: [], log: [], standing: 0, hour: 6.7, pos: null, yaw: 0, hat: false, pried: [] };
+  // ------------------------------------------------------------------ beginning, saving, dying
+  fresh() {
+    return { stage: 0, flags: {}, hour: 6.1, perks: {}, deeds: {}, stats: { kills: 0, shots: 0, hits: 0, deaths: 0 },
+      hp: 10, max: 12, weapon: 'fists', knife: 0, guns: [], loaded: {}, ammo: { b: 0, s: 0 }, items: { bandage: 0, dynamite: 0 }, money: 0, armor: 0, horse: 0, pos: null, yaw: 0, dot: null };
   }
-  begin(chapter, fresh) {
+  begin(chapter, isNew) {
     this.chapter = chapter;
-    let data = null;
-    if (!fresh) {
-      try { data = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { data = null; }
-    }
-    this.S = data ? Object.assign(this.newState(), data.S) : this.newState();
-    this.tc = new TypeCase(data ? data.letters : []);
-    this.signs.restore(data ? data.signs : null);
-    chapter.enter(!data);
-    const p = this.player;
-    if (this.S.pos) { p.x = this.S.pos[0]; p.z = this.S.pos[1]; p.yaw = this.S.yaw; }
-    p.y = this.land.heightAt(p.x, p.z);
-    p.ent.hidden = false;
-    this.setHat(this.S.hat);
-    this.ui.setCase(this.tc);
-    this.ui.show(true);
+    let S = null;
+    if (!isNew) { try { S = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { S = null; } }
+    this.cp = S ? JSON.stringify(S) : null;
+    this.load(S || this.fresh(), !S);
     this.active = true;
+    this.ui.show(true);
+  }
+  load(S, isNew) {
+    this.S = S;
+    const p = this.p;
+    Object.assign(p, { hp: S.hp, max: S.max, dead: false, mounted: false, rollT: 0, rollCd: 0, inv: 0, fireCd: 0, reloadT: 0, healT: 0, slashT: 0, recoil: 0, flinch: 0, vx: 0, vz: 0 });
+    this.combat.clear();
+    this.fight = {}; this.lock = null; this.target = null; this.boss = null;
+    this.in.mx = 0; this.in.my = 0; this.in.fire = false;
+    this.floaters = []; this.barks = [];
+    this.chapter.enter(isNew);
+    if (S.pos) { p.x = S.pos[0]; p.z = S.pos[1]; p.yaw = S.yaw; }
+    p.y = this.land.heightAt(p.x, p.z);
+    if (S.dot) { this.dot.x = S.dot[0]; this.dot.z = S.dot[1]; }
+    this.ent.template = S.guns.length ? this.T.you : this.T.you0;
+    this.ent.hidden = false; this.rideEnt.hidden = true; this.dot.ent.hidden = false;
     const t = this.engine.cam.target;
-    t[0] = p.x; t[1] = p.y + 1.5; t[2] = p.z;
+    t[0] = p.x; t[1] = p.y + 1.6; t[2] = p.z;
     this.engine.atmo.dayLength = 0;
+    this.engine.post.hurt = 0; this.engine.post.deadEye = 0;
+    this.timeScale = 1; this.slowT = 0;
+    if (isNew) this.checkpoint();
   }
   stop() {
     this.active = false;
     this.ui.show(false);
-    this.ui.closeDialogue();
-    this.player.ent.hidden = true;
+    this.combat.clear();
+    this.ent.hidden = true; this.rideEnt.hidden = true; this.dot.ent.hidden = true;
     for (const id in this.npcs) this.npcs[id].ent.hidden = true;
+    this.engine.post.hurt = 0; this.engine.post.deadEye = 0;
+    this.engine.cam.jit = null;
+    this.timeScale = 1;
+    for (const l of this.lights) { const i = this.engine.lights.indexOf(l); if (i >= 0) this.engine.lights.splice(i, 1); }
+    this.lights = [];
   }
-  save() {
-    if (!this.S) return;
-    this.S.pos = [this.player.x, this.player.z];
-    this.S.yaw = this.player.yaw;
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ S: this.S, letters: this.tc.items, signs: this.signs.serialize() }));
-    } catch (e) { /* storage may be unavailable; the game still plays */ }
+  checkpoint() {
+    const S = this.S, p = this.p;
+    S.hp = p.hp; S.pos = [p.x, p.z]; S.yaw = p.yaw; S.dot = [this.dot.x, this.dot.z];
+    this.cp = JSON.stringify(S);
+    try { localStorage.setItem(SAVE_KEY, this.cp); } catch (e) { /* storage unavailable: play on */ }
   }
   clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* nothing to clear */ } }
-  setHat(on) {
-    this.S.hat = on;
-    this.player.ent.template = on ? this.tplHat : this.tplBare;
+  retry() {
+    const S = JSON.parse(this.cp), deaths = this.S.stats.deaths;
+    S.stats.deaths = deaths;
+    S.hp = Math.max(S.hp, Math.ceil(S.max * 0.75));
+    if (S.guns.length && S.ammo.b < 24) S.ammo.b = 24; // nobody should replay a fight empty-handed
+    this.load(S, false);
   }
-  // move the story on; `note` goes in the journal
   stage(n, note) {
-    this.S.ch = n;
-    if (note) this.S.log.push(note);
-    this.chapter.onStage && this.chapter.onStage(n);
-    this.save();
+    this.S.stage = n;
+    if (note) this.toast(note);
+    this.sfx('quest');
+    this.chapter.onStage(n);
+    this.checkpoint();
   }
-  flag(k, v = 1) { this.S.flags[k] = v; }
-  stand(d) { this.S.standing += d; }
 
-  // ------------------------------------------------------------------ script helpers
+  // ------------------------------------------------------------------ talking
   async run(fn) {
     if (this.busy) return;
     this.busy = true;
-    this.player.dest = null;
+    this.in.fire = false;
     try { await fn(); } catch (e) { console.error(e); window.__error = String((e && e.stack) || e); }
     this.ui.closeDialogue();
     for (const id in this.npcs) this.npcs[id].speaking = 0;
     this.focus = null;
     this.busy = false;
-    this.save();
   }
-  // a line of speech; `who` is an npc (or its id), or a plain string for narration
   async say(who, text) {
     const n = typeof who === 'string' ? this.npcs[who] : who;
     for (const id in this.npcs) this.npcs[id].speaking = 0;
-    if (n) { n.speaking = 1; this.frame(n); }
+    if (n && n.ent) { n.speaking = 1; this.frame(n); }
     await this.ui.say(n ? n.name : who || '', text);
   }
-  // words: 'NOD' (spelled), or { label, key, free: true, note }. Returns the key chosen.
-  async choose(who, text, words) {
+  async choose(who, text, options) {
     const n = typeof who === 'string' ? this.npcs[who] : who;
-    const opts = words.map((w) => {
-      if (typeof w === 'string') {
-        const lack = this.tc.missing(w);
-        return { label: w, word: w, key: w, ok: lack.length === 0, lack: lack.join(' ') };
-      }
-      return { label: w.label, key: w.key ?? w.label, free: !w.bold, ok: w.ok !== false, note: w.note, lack: w.lack };
-    });
-    if (!opts.some((o) => o.ok)) opts.push({ label: '...', key: '...', free: true, ok: true });
-    const i = await this.ui.choose(n ? n.name : who || '', text, opts);
-    const o = opts[i];
-    if (o.word) { this.fxSpeak(o.word); this.sfx && this.sfx('word'); }
-    return o.key;
+    const i = await this.ui.choose(n ? n.name : who || '', text, options);
+    return options[i].key ?? options[i].label;
   }
-  // camera: a two-shot of the player and whoever is talking
   frame(n) {
-    const p = this.player, mx = (p.x + n.x) / 2, mz = (p.z + n.z) / 2;
+    const p = this.p, mx = (p.x + n.x) / 2, mz = (p.z + n.z) / 2, y = this.land.heightAt(mx, mz) + 1.35;
     const side = Math.atan2(n.x - p.x, n.z - p.z) + Math.PI / 2;
-    const y = this.land.heightAt(mx, mz) + 1.35;
-    // stand the camera on whichever side is more open (not under a porch or inside a wall)
     const clear = (yw) => { let c = 0; for (let t = 1.5; t <= 8.5; t += 0.7) { if (this.blocked(mx + Math.sin(yw) * t, y + 0.2 * t, mz + Math.cos(yw) * t, true)) break; c++; } return c; };
     const a = clear(side), b = clear(side + Math.PI);
     const yaw = a !== b ? (a > b ? side : side + Math.PI) : Math.abs(angDiff(side, this.engine.cam.yaw)) < Math.PI / 2 ? side : side + Math.PI;
     this.focus = { x: mx, y, z: mz, dist: 8.5, pitch: 0.2, yaw };
   }
-  // letters arrive: they fly from `from` to the player and drop into the case
-  async give(chars, from) {
-    const p = this.player, src = from ? [from.x ?? from[0], (from.y ?? this.land.heightAt(from.x ?? from[0], from.z ?? from[2])) + (from.label ?? 1.6), from.z ?? from[2]] : [p.x, p.y + 4, p.z];
-    if (Array.isArray(from) && from.length === 3) { src[0] = from[0]; src[1] = from[1]; src[2] = from[2]; }
-    [...chars].forEach((ch, i) => {
-      this.floaters.push({ ch, x: src[0], y: src[1], z: src[2], home: true, t: -i * 0.13, life: 0.75, size: 0.6, col: EMBER, arc: 1.3 + (i % 3) * 0.3 });
-    });
-    if (!this.ui.auto) await wait(650 + chars.length * 130);
-    this.tc.add(chars);
-    this.ui.setCase(this.tc, chars);
-    this.ui.toast('+ <b>' + [...chars].join(' ') + '</b>');
-    this.sfx && this.sfx('letter');
-    this.save();
-  }
-  // a letter leaves the case and flies to a place in the world
-  lose(ch, to) {
-    if (!this.tc.remove(ch)) return false;
-    const p = this.player;
-    this.floaters.push({ ch, x: p.x, y: p.y + 1.9, z: p.z, to, t: 0, life: 0.6, size: 0.6, col: EMBER, arc: 1.2 });
-    this.ui.setCase(this.tc);
-    return true;
-  }
-  learn(word) {
-    if (this.S.known.includes(word)) return;
-    this.S.known.push(word);
-    this.ui.toast('new word: <b>' + word + '</b>');
-    this.ui.ctxKey = '';
-  }
   toast(t) { this.ui.toast(t); }
-  // a word shouted into the world as big glyphs
-  bark(from, text, col = CREAM, size = 0.75, life = 2.4) {
-    const y = (from.y ?? this.land.heightAt(from.x, from.z)) + (from.label ?? 2.0) + 0.7;
-    this.barks.push({ text, x: from.x, y, z: from.z, t: 0, life, size, col });
-  }
-  fxSpeak(word) {
-    const p = this.player, t = this.target;
-    const dx = t ? t.x - p.x : Math.cos(-p.yaw), dz = t ? t.z - p.z : Math.sin(-p.yaw), l = Math.hypot(dx, dz) || 1;
-    [...word].forEach((ch, i) => {
-      this.floaters.push({ ch, x: p.x, y: p.y + 2.0, z: p.z, vx: (dx / l) * 3.2 + (Math.random() - 0.5), vy: 1.6 + Math.random(), vz: (dz / l) * 3.2 + (Math.random() - 0.5), t: -i * 0.07, life: 1.0, size: 0.55, col: CREAM });
-    });
-    p.gesture = word === 'BOO' ? 'boo' : 'talk';
-    p.gestureT = 0.9;
-  }
+  float(x, y, z, text, col = CREAM) { this.floaters.push({ text, x, y, z, t: 0, life: 0.9, col }); }
+  bark(from, text, col = CREAM, size = 0.75, life = 2.2) { this.barks.push({ text, x: from.x, y: (from.y ?? this.land.heightAt(from.x, from.z)) + 2.6, z: from.z, t: 0, life, size, col }); }
   async lapse(toHour, seconds) {
     const from = this.S.hour;
     if (this.ui.auto) { this.S.hour = toHour; return; }
-    const t0 = performance.now();
+    const t0 = performance.now(), span = ((toHour - from + 24) % 24) || 24;
     await new Promise((res) => {
       const tick = () => {
         const k = Math.min(1, (performance.now() - t0) / (seconds * 1000));
-        this.S.hour = from + (toHour - from) * k * k * (3 - 2 * k);
+        this.S.hour = (from + span * k * k * (3 - 2 * k)) % 24;
         if (k < 1) requestAnimationFrame(tick); else res();
       };
       tick();
@@ -231,153 +193,248 @@ export class Game {
   }
   async pause(ms) { if (!this.ui.auto) await wait(ms); }
 
-  // ------------------------------------------------------------------ words
-  verbsOf(t) {
-    const v = typeof t.verbs === 'function' ? t.verbs(this, t) : t.verbs;
-    return v || {};
+  // ------------------------------------------------------------------ feel
+  flash(x, y, z, radius, color, ttl) {
+    const l = { pos: [x, y, z], radius, color, intensity: 1, ttl, life: ttl };
+    this.lights.push(l);
+    this.engine.lights.push(l);
   }
-  // say a word: to whatever is in front of you, or to the air
-  speak(word) {
-    if (this.busy || !this.active) return;
-    const lack = this.tc.missing(word);
-    if (lack.length) { this.toast('You lack <b>' + lack.join(' ') + '</b>'); return; }
-    const t = this.target, verbs = t ? this.verbsOf(t) : {};
-    this.fxSpeak(word);
-    this.sfx && this.sfx('word');
-    const known = LEX[word];
-    if (verbs[word]) { if (known) this.learn(word); return this.run(() => verbs[word](this, t)); }
-    const g = this.chapter.words && this.chapter.words[word];
-    if (g) { if (known) this.learn(word); return this.run(() => g(this, t)); }
-    this.toast(known ? '<b>' + word + '</b>. Nothing here answers to it.' : word + '. Just noise.');
-  }
-  refreshContext() {
-    const t = this.target;
-    if (!t || this.busy) { this.ui.setContext(null); return; }
-    const actions = [];
-    const listen = typeof t.listen === 'function' ? t.listen : null;
-    if (listen) actions.push({ label: t.npc ? 'listen' : 'look', free: true, ok: true, run: (g) => listen(g, t) });
-    const verbs = this.verbsOf(t);
-    for (const w in verbs) {
-      if (!this.S.known.includes(w)) continue;
-      const lack = this.tc.missing(w);
-      actions.push({ label: w, word: w, ok: lack.length === 0, lack: lack.join(' ') });
-    }
-    this.ui.setContext({ name: typeof t.name === 'function' ? t.name(this) : t.name, actions });
-  }
-  openJournal() {
-    if (this.busy) return;
+  shake(n) { this.shakeN = Math.min(1.6, Math.max(this.shakeN, n)); }
+  slowmo(sec, scale = 0.28) { this.slowT = sec; this.slowScale = scale; }
+
+  // ------------------------------------------------------------------ your body
+  give(k, n = 1) {
     const S = this.S;
-    const words = S.known.map((w) => { const lack = this.tc.missing(w); return { word: w, tip: LEX[w] || '', ok: !lack.length, lack: lack.join(' ') }; });
-    const standing = S.standing >= 4 ? 'The town says: Nobody is all right.' : S.standing >= 1 ? 'The town says: Nobody is useful.' : S.standing >= -1 ? 'The town has no opinion of you yet.' : 'The town says: watch your signs around Nobody.';
-    this.ui.journal({ standing, log: S.log, words }, [
-      { label: 'BACK', run: () => {} },
-      { label: this.sfx && this.sfx.muted ? 'SOUND: OFF' : 'SOUND: ON', close: false, run: (b) => { this.sfx.muted = !this.sfx.muted; b.textContent = this.sfx.muted ? 'SOUND: OFF' : 'SOUND: ON'; } },
-      { label: 'SAVE AND LEAVE', run: () => { this.save(); this.onQuit && this.onQuit(); } },
-    ]);
+    if (k === 'money') S.money += n;
+    else if (k === 'b' || k === 's') S.ammo[k] += n;
+    else if (k === 'knife') { S.knife = 1; if (S.weapon === 'fists') S.weapon = 'knife'; }
+    else if (GUNS[k]) {
+      if (k === 'colt') { S.guns = S.guns.filter((g) => g !== 'rusty'); delete S.loaded.rusty; }
+      if (!S.guns.includes(k)) S.guns.push(k);
+      S.loaded[k] = GUNS[k].mag; S.weapon = k;
+      this.ent.template = this.T.you;
+    } else S.items[k] = (S.items[k] || 0) + n;
   }
-
-  // ------------------------------------------------------------------ input
-  _bindInput() {
-    const canvas = this.engine.canvas, pts = new Map();
-    let pinch = 0, moved = 0, downT = 0;
-    canvas.addEventListener('pointerdown', (e) => {
-      if (!this.active) return;
-      canvas.setPointerCapture(e.pointerId);
-      pts.set(e.pointerId, [e.clientX, e.clientY]);
-      if (pts.size === 1) { moved = 0; downT = performance.now(); }
-    });
-    const up = (e) => {
-      if (!this.active) return;
-      const had = pts.delete(e.pointerId);
-      pinch = 0;
-      if (had && pts.size === 0 && moved < 9 && performance.now() - downT < 400) this.tap(e.clientX, e.clientY);
-    };
-    canvas.addEventListener('pointerup', up);
-    canvas.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); pinch = 0; });
-    canvas.addEventListener('pointermove', (e) => {
-      const p = pts.get(e.pointerId);
-      if (!p || !this.active) return;
-      const dx = e.clientX - p[0], dy = e.clientY - p[1];
-      p[0] = e.clientX; p[1] = e.clientY;
-      moved += Math.abs(dx) + Math.abs(dy);
-      if (pts.size === 1) {
-        if (moved < 9) return;
-        this.cam.yaw -= dx * 0.006;
-        this.cam.pitch = clamp(this.cam.pitch + dy * 0.004, 0.08, 1.35);
-        this.lastLook = performance.now();
-      } else if (pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (pinch) this.cam.dist = clamp(this.cam.dist * (pinch / d), 6, 90);
-        pinch = d;
-      }
-    });
-    canvas.addEventListener('wheel', (e) => {
-      if (!this.active) return;
-      e.preventDefault();
-      this.cam.dist = clamp(this.cam.dist * Math.exp(e.deltaY * 0.0012), 6, 90);
-    }, { passive: false });
-    addEventListener('keydown', (e) => {
-      if (!this.active) return;
-      const k = e.key.toLowerCase();
-      if (this.ui.journalOpen) { if (k === 'escape') this.ui.closeJournal(); return; }
-      if (k === 'enter' || k === ' ' || k === 'e') {
-        e.preventDefault();
-        if (this.ui.advance()) return;
-        if (!this.busy && this.target && typeof this.target.listen === 'function') this.run(() => this.target.listen(this, this.target));
-        return;
-      }
-      if (k >= '1' && k <= '9') this.ui.key(k);
-      if (k === 'escape' || k === 'j') this.openJournal();
-      this.keys.add(k);
-    });
-    addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+  collect(k, n) {
+    this.give(k, n);
+    this.sfx('pick');
+    const p = this.p;
+    this.float(p.x, p.y + 2.3, p.z, k === 'money' ? '+$' + n : k === 'b' ? '+' + n + ' rounds' : k === 's' ? '+' + n + ' shells' : '+' + k, k === 'money' ? GOLD : CREAM);
   }
+  hitPlayer(dmg, src, cause, noDodge = false) {
+    const p = this.p, S = this.S;
+    if (p.dead || !this.active || this.busy) return false;
+    if (p.inv > 0 && !noDodge) return false;
+    if (p.inv > 0 && p.hurtT > 0) return false;
+    if (S.armor) dmg = Math.max(1, dmg - 1);
+    p.hp -= dmg; p.flinch = 1; p.hurtT = 0.45; p.inv = Math.max(p.inv, 0.4); p.healT = 0;
+    this.engine.post.hurt = 1;
+    this.shake(0.5 + dmg * 0.08);
+    this.sfx('hurt');
+    this.float(p.x, p.y + 2.4, p.z, '-' + dmg, RED);
+    for (let i = 0; i < 6; i++) this.particles.emit(KIND.blood, p.x, p.y + 1.2, p.z, (Math.random() - 0.5) * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 4, 0.6, 1);
+    if (p.hp <= 0) {
+      if (S.perks.hard && !this.fight.hard) { this.fight.hard = 1; p.hp = 1; this.toast('That should have killed you. <b>HARD TO KILL</b>.'); return true; }
+      p.hp = 0; p.dead = true; p.deadT = 0;
+      S.stats.deaths++;
+      this.deathBy = cause || (src ? src.k.name : 'the desert');
+      if (p.mounted) this.dismount(true);
+      this.slowmo(1.6, 0.2);
+    } else if (S.perks.wind && p.hp <= 3 && !this.fight.wind) { this.fight.wind = 1; p.hp += 4; this.toast('<b>SECOND WIND</b> +4'); }
+    return true;
+  }
+  dodged(how) {
+    const S = this.S, p = this.p;
+    if (p.dead || (how === 'roll' && !(p.rollT > 0))) return; // standing in the afterglow of a wound is not a dodge
+    S.deeds.dodges = (S.deeds.dodges || 0) + 1;
+    this.float(p.x, p.y + 2.5, p.z, 'dodged', GREEN);
+  }
+  onKill(a, info) {
+    const S = this.S, d = S.deeds, inc = (k) => (d[k] = (d[k] || 0) + 1);
+    if (a.team === 0) { this.toast(`${a.name || 'A deputy'} is down.`); return; }
+    if (info.by === 'p') {
+      S.stats.kills++;
+      this.fight.kills = (this.fight.kills || 0) + 1;
+      if (info.how === 'knife') inc('knifeKills');
+      if (info.how === 'gun' && info.d >= 23) inc('longKills');
+      if (info.how === 'gun' && info.last) inc('lastKills');
+      if (info.how === 'blast') inc('blastKills');
+      if (this.p.mounted) inc('rideKills');
+    }
+    if (a.k.boss) this.slowmo(2.4, 0.16);
+    else if (this.combat.alive() === 0) this.slowmo(0.9, 0.3);
+    for (const dd of DEEDS) {
+      if (!S.perks[dd.id] && (d[dd.count] || 0) >= dd.need) { S.perks[dd.id] = 1; this.toast(`A name for you: <b>${dd.name}</b>. ${dd.gives}`); this.sfx('deed'); }
+    }
+    this.chapter.onKill && this.chapter.onKill(a);
+  }
+  bossPhase(a) { this.chapter.bossPhase && this.chapter.bossPhase(a); }
 
-  // a tap on the world: move there, or go to whatever was tapped
-  tap(px, py) {
-    if (this.ui.advance() || this.busy) return;
-    const eng = this.engine, cam = eng.cam, rect = eng.canvas.getBoundingClientRect();
-    const u = (px - rect.left) / rect.width, v = 1 - (py - rect.top) / rect.height;
-    let best = null, bd = 48;
+  roll() {
+    const p = this.p;
+    if (p.dead || this.busy || p.mounted || p.rollT > 0 || p.rollCd > 0 || p.healT > 0) return;
+    let [dx, dz] = this.moveDir();
+    if (!dx && !dz) { dx = -Math.cos(p.yaw); dz = Math.sin(p.yaw); }
+    p.rollDir = [dx, dz]; p.rollT = 0.44; p.inv = 0.36; p.rollCd = this.S.perks.feet ? 0.5 : 0.95;
+    this.sfx('swish');
+    for (let i = 0; i < 8; i++) this.particles.emit(KIND.dust, p.x, p.y + 0.2, p.z, (Math.random() - 0.5) * 3, 0.5 + Math.random(), (Math.random() - 0.5) * 3, 0.8, 0.9);
+  }
+  reload() {
+    const p = this.p, S = this.S, w = GUNS[S.weapon];
+    if (p.dead || this.busy || !w || w.melee || p.reloadT > 0) return;
+    if ((S.loaded[S.weapon] || 0) >= w.mag) return;
+    if (!(S.ammo[w.ammo] > 0)) { this.float(p.x, p.y + 2.3, p.z, w.ammo === 's' ? 'no shells' : 'no rounds', RED); this.sfx('click'); return; }
+    p.reloadT = w.reload * (S.perks.quick ? 0.67 : 1);
+    p.reloadAll = p.reloadT;
+    this.sfx('load');
+    if (this.combat.hot) S.deeds.reloads = (S.deeds.reloads || 0) + 1;
+  }
+  swap() {
+    const S = this.S, all = [S.knife ? 'knife' : 'fists', ...S.guns];
+    if (this.p.dead || this.busy) return;
+    S.weapon = all[(all.indexOf(S.weapon) + 1) % all.length];
+    this.p.reloadT = 0;
+    this.sfx('cock');
+  }
+  heal() {
+    const p = this.p, S = this.S;
+    if (p.dead || this.busy || p.healT > 0 || !(S.items.bandage > 0) || p.hp >= p.max) return;
+    S.items.bandage--; p.healT = 0.9;
+    this.sfx('use');
+  }
+  throwDyn() {
+    const p = this.p, S = this.S;
+    if (p.dead || this.busy || !(S.items.dynamite > 0)) return;
+    S.items.dynamite--;
+    const t = this.target, d = 13;
+    const tx = t ? t.x + (t.vx || 0) * 0.5 : p.x + Math.cos(p.yaw) * d, tz = t ? t.z + (t.vz || 0) * 0.5 : p.z - Math.sin(p.yaw) * d;
+    const l = Math.hypot(tx - p.x, tz - p.z), k = Math.min(1, 22 / (l || 1));
+    this.combat.throwStick(p, p.x + (tx - p.x) * k, p.z + (tz - p.z) * k, 'p');
+    p.throwT = 0.4;
+  }
+  mount() {
+    const p = this.p;
+    p.mounted = true; p.speed = 0; p.rollT = 0;
+    this.ent.hidden = true; this.dot.ent.hidden = true; this.rideEnt.hidden = false;
+    p.x = this.dot.x; p.z = this.dot.z; p.yaw = this.dot.yaw;
+    this.sfx('neigh');
+  }
+  dismount(fall) {
+    const p = this.p;
+    p.mounted = false;
+    this.dot.x = p.x; this.dot.z = p.z; this.dot.yaw = p.yaw; this.dot.call = false;
+    const [x, z] = this.collide(p.x + Math.sin(p.yaw) * 1.6, p.z + Math.cos(p.yaw) * 1.6, 0.45);
+    p.x = x; p.z = z;
+    this.ent.hidden = false; this.dot.ent.hidden = false; this.rideEnt.hidden = true;
+    if (!fall) this.sfx('thud');
+  }
+  // the thing the ACT button would use right now
+  context() {
+    const p = this.p, S = this.S;
+    if (p.dead || this.busy) return null;
+    if (p.mounted) return { label: 'DISMOUNT', run: () => this.dismount() };
+    let best = null, bd = 1e9;
     for (const t of this.things) {
-      if (!t.r || (t.show && !t.show(this))) continue;
-      const s = cam.project(t.tap || [t.x, this.land.heightAt(t.x, t.z) + (t.npc ? 1.1 : 0.8), t.z]);
+      if (this.combat.hot || t.fighting || (t.show && !t.show(this))) continue; // nobody chats under fire
+      const d = Math.hypot(t.x - p.x, t.z - p.z) / t.r;
+      if (d < 1 && d < bd) { bd = d; best = t; }
+    }
+    if (best) return { label: typeof best.label === 'function' ? best.label(this) : best.label || 'TALK', thing: best, run: () => this.run(() => best.run(this, best)) };
+    if (S.horse) {
+      const d = Math.hypot(this.dot.x - p.x, this.dot.z - p.z);
+      if (d < 3.4) return { label: 'RIDE', run: () => this.mount() };
+      if (d > 12 && !this.combat.hot) return { label: 'WHISTLE', run: () => { this.dot.call = true; this.sfx('whistle'); this.bark(p, 'fweet!', CREAM, 0.6, 1.2); } };
+    }
+    return null;
+  }
+  act() { const c = this.context(); if (c) c.run(); }
+
+  moveDir() {
+    const cy = this.engine.cam.yaw, fx = -Math.sin(cy), fz = -Math.cos(cy), i = this.in;
+    const x = fx * i.my - fz * i.mx, z = fz * i.my + fx * i.mx, l = Math.hypot(x, z);
+    return l > 1 ? [x / l, z / l] : [x, z];
+  }
+  // a tap or click on the picture: pick the enemy under it, or shoot that way
+  pointAt(u, v, fire) {
+    const eng = this.engine, cam = eng.cam;
+    let best = null, bd = 0.07;
+    for (const a of this.combat.foes()) {
+      const s = cam.project([a.x, a.y + (a.k.h || 1.8) * 0.5, a.z]);
       if (!s) continue;
-      const d = Math.hypot((s[0] - u) * rect.width, (s[1] - v) * rect.height);
-      if (d < bd) { bd = d; best = t; }
+      const d = Math.hypot(s[0] - u, (s[1] - v) * (eng.h / eng.w));
+      if (d < bd) { bd = d; best = a; }
     }
-    const p = this.player;
-    if (best) {
-      p.destThing = best;
-      p.dest = [best.x, best.z];
-      return;
+    if (best) { this.lock = best.id; this.target = best; this.aimPt = null; }
+    else {
+      const ty = Math.tan(cam.fovY / 2), tx = ty * (eng.w / eng.h), nx = (u * 2 - 1) * tx, ny = (v * 2 - 1) * ty;
+      const d = [cam.fwd[0] + cam.right[0] * nx + cam.up[0] * ny, cam.fwd[1] + cam.right[1] * nx + cam.up[1] * ny, cam.fwd[2] + cam.right[2] * nx + cam.up[2] * ny];
+      let t = 1, hit = null;
+      for (let i = 0; i < 300 && t < 400; i++) { const x = cam.eye[0] + d[0] * t, y = cam.eye[1] + d[1] * t, z = cam.eye[2] + d[2] * t; if (y < this.land.heightAt(x, z)) { hit = [x, y + 1.2, z]; break; } t += 0.5 + t * 0.03; }
+      this.aimPt = hit;
+      if (fire) this.lock = null;
     }
-    // ray against the land
-    const ty = Math.tan(cam.fovY / 2), tx = ty * (eng.w / eng.h);
-    const nx = (u * 2 - 1) * tx, ny = (v * 2 - 1) * ty;
-    const d = [cam.fwd[0] + cam.right[0] * nx + cam.up[0] * ny, cam.fwd[1] + cam.right[1] * nx + cam.up[1] * ny, cam.fwd[2] + cam.right[2] * nx + cam.up[2] * ny];
-    let t = 1, hit = null;
-    for (let i = 0; i < 400 && t < 600; i++) {
-      const x = cam.eye[0] + d[0] * t, y = cam.eye[1] + d[1] * t, z = cam.eye[2] + d[2] * t;
-      if (y < this.land.heightAt(x, z)) { hit = [x, z]; break; }
-      t += 0.4 + t * 0.02;
-    }
-    if (hit) { p.dest = hit; p.destThing = null; this.marker = { x: hit[0], z: hit[1], t: 0 }; }
+    if (fire) this.fireOnce = true;
   }
 
-  // ------------------------------------------------------------------ simulation
+  fire() {
+    const p = this.p, S = this.S, w = GUNS[S.weapon], C = this.combat;
+    if (p.fireCd > 0 || p.rollT > 0 || p.healT > 0 || p.throwT > 0) return;
+    const tg = this.target, empty = !w.melee && !(S.loaded[S.weapon] > 0);
+    if (w.melee || (empty && !(S.ammo[w.ammo] > 0))) return this.slash();
+    if (p.reloadT > 0) return;
+    if (empty) { this.reload(); return; }
+    p.fireCd = w.cd;
+    if (w.jam && Math.random() < w.jam) { this.sfx('click'); this.float(p.x, p.y + 2.3, p.z, 'jammed', RED); p.fireCd = 0.6; return; }
+    S.loaded[S.weapon]--;
+    S.stats.shots++;
+    const last = S.loaded[S.weapon] === 0;
+    const aim = tg ? [tg.x, tg.y + (tg.k.h || 1.8) * 0.55 * (tg.k.scale && !tg.k.h ? tg.k.scale : 1), tg.z] : this.aimPt || [p.x + Math.cos(p.yaw) * 30, p.y + 1.3, p.z - Math.sin(p.yaw) * 30];
+    p.yaw = Math.atan2(-(aim[2] - p.z), aim[0] - p.x);
+    const o = [p.x + Math.cos(p.yaw) * 0.75, p.y + (p.mounted ? 2.35 : 1.42), p.z - Math.sin(p.yaw) * 0.75];
+    const bx = aim[0] - o[0], by = aim[1] - o[1], bz = aim[2] - o[2], bl = Math.hypot(bx, by, bz) || 1;
+    const moving = Math.hypot(p.vx, p.vz) > 2;
+    const spread = w.spread * (moving ? 2 : 1) * (p.mounted && !S.perks.horse ? 2.2 : 1) * (S.perks.eye ? 0.6 : 1);
+    let hitAny = false;
+    for (let i = 0; i < (w.pellets || 1); i++) {
+      const ya = Math.atan2(bz, bx) + (Math.random() + Math.random() - 1) * spread, pt = Math.asin(by / bl) + (Math.random() + Math.random() - 1) * spread * 0.5;
+      const d = [Math.cos(ya) * Math.cos(pt), Math.sin(pt), Math.sin(ya) * Math.cos(pt)];
+      const h = C.rayHit(o, d, w.range, 0), end = Math.min(h.t, 70);
+      for (let s = 1.5; s < end; s += 1.3) this.particles.emit(KIND.tracer, o[0] + d[0] * s, o[1] + d[1] * s, o[2] + d[2] * s, 0, 0, 0, 0.05 + s * 0.0022, w.pellets ? 0.7 : 1);
+      const ex = o[0] + d[0] * h.t, ey = o[1] + d[1] * h.t, ez = o[2] + d[2] * h.t;
+      if (h.a) {
+        hitAny = true;
+        let dmg = w.dmg + (last && S.perks.last ? w.dmg : 0) + (!h.a.alert ? 2 : 0);
+        if (w.pellets && h.t > 13) dmg = 1;
+        C.damage(h.a, dmg, { how: 'gun', d: h.t, last, by: 'p' });
+      } else if (h.keg) C.popKeg(h.keg, 'p');
+      else if (h.wall) for (let k = 0; k < 4; k++) this.particles.emit(h.wall === 'dirt' ? KIND.dust : KIND.chips, ex, ey, ez, (Math.random() - 0.5) * 3 - d[0] * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 3 - d[2] * 2, 0.6, 0.8);
+    }
+    if (hitAny) S.stats.hits++;
+    for (let i = 0; i < 6; i++) this.particles.emit(KIND.muzzle, o[0], o[1], o[2], (bx / bl) * (4 + i * 4), 0.6, (bz / bl) * (4 + i * 4), 0.06 + i * 0.014, w.pellets ? 1.3 : 0.9);
+    this.flash(o[0], o[1], o[2], w.pellets ? 24 : 17, [4, 2.6, 1.1], 0.08);
+    p.recoil = 1;
+    this.shake(w.pellets ? 0.35 : w.dmg > 4 ? 0.3 : 0.14);
+    this.sfx(w.snd);
+    C.noise(p.x, p.z, 80);
+  }
+  slash() {
+    const p = this.p, S = this.S;
+    if (p.slashT > 0 || p.fireCd > 0) return;
+    p.slashT = 0.32; p.struck = false; p.fireCd = GUNS[S.knife ? 'knife' : 'fists'].cd;
+    const t = this.target;
+    if (t && Math.hypot(t.x - p.x, t.z - p.z) < 6) p.yaw = Math.atan2(-(t.z - p.z), t.x - p.x);
+    this.sfx('swish');
+  }
+
+  // ------------------------------------------------------------------ solid things
   collide(x, z, r) {
     for (const b of this.world.rects) {
-      const c = Math.cos(b.yaw), s = Math.sin(b.yaw);
-      const dx = x - b.x, dz = z - b.z;
-      const lx = dx * c - dz * s, lz = dx * s + dz * c;
-      const ox = b.hw + r - Math.abs(lx), oz = b.hd + r - Math.abs(lz);
+      const c = Math.cos(b.yaw), s = Math.sin(b.yaw), dx = x - b.x, dz = z - b.z;
+      const lx = dx * c - dz * s, lz = dx * s + dz * c, ox = b.hw + r - Math.abs(lx), oz = b.hd + r - Math.abs(lz);
       if (ox > 0 && oz > 0) {
         let nlx = lx, nlz = lz;
         if (ox < oz) nlx = Math.sign(lx || 1) * (b.hw + r); else nlz = Math.sign(lz || 1) * (b.hd + r);
-        x = b.x + nlx * c + nlz * s;
-        z = b.z - nlx * s + nlz * c;
+        x = b.x + nlx * c + nlz * s; z = b.z - nlx * s + nlz * c;
       }
     }
     for (const t of this.things) {
@@ -387,198 +444,288 @@ export class Game {
     }
     return [x, z];
   }
-
-  // is this point inside a building?
   blocked(x, y, z, porches = false) {
     for (const b of this.world.rects) {
-      const c = Math.cos(b.yaw), s = Math.sin(b.yaw), dx = x - b.x, dz = z - b.z;
-      const lz = dx * s + dz * c, front = porches && b.porch ? b.porch : 0;
-      if (Math.abs(dx * c - dz * s) < b.hw + 0.4 && lz > -b.hd - 0.4 && lz < b.hd + 0.4 + front && y < this.land.heightAt(b.x, b.z) + (b.h || 8)) return true;
+      const c = Math.cos(b.yaw), s = Math.sin(b.yaw), dx = x - b.x, dz = z - b.z, lz = dx * s + dz * c, front = porches && b.porch ? b.porch : 0;
+      if (Math.abs(dx * c - dz * s) < b.hw + 0.3 && lz > -b.hd - 0.3 && lz < b.hd + 0.3 + front && y < this.land.heightAt(b.x, b.z) + (b.h || 8)) return true;
     }
     return false;
   }
 
-  update(dt) {
-    if (!this.active) return;
-    const S = this.S, p = this.player, land = this.land, eng = this.engine, text = this.text;
-    const time = eng.time;
-    // time of day
-    if (!this.busy && !this.ui.journalOpen && S.hour < this.hourCap) S.hour = Math.min(this.hourCap, S.hour + dt * this.timeRate);
-    eng.atmo.hour = S.hour;
-    this.chapter.update && this.chapter.update(dt);
-
-    // --- the player walks
-    let mx = 0, mz = 0;
-    const k = this.keys;
-    const f = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0);
-    const sd = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
-    if (!this.busy && !this.ui.journalOpen && (f || sd)) {
-      const cy = eng.cam.yaw, fx = -Math.sin(cy), fz = -Math.cos(cy);
-      mx = fx * f - fz * sd; mz = fz * f + fx * sd;
-      p.dest = null; p.destThing = null;
-    } else if (p.dest && !this.busy) {
-      const dx = p.dest[0] - p.x, dz = p.dest[1] - p.z, d = Math.hypot(dx, dz);
-      const stopAt = p.destThing ? Math.max(1.2, p.destThing.r * 0.62) : 0.35;
-      if (d <= stopAt) {
-        const t = p.destThing;
-        p.dest = null; p.destThing = null;
-        if (t) {
-          p.yaw = Math.atan2(-(t.z - p.z), t.x - p.x);
-          if (t.npc && typeof t.listen === 'function') { this.target = t; this.run(() => t.listen(this, t)); }
-        }
-      } else { mx = dx / d; mz = dz / d; }
-    }
-    const ml = Math.hypot(mx, mz);
-    const speed = (this.tc.can('RUN') ? 7.6 : 5.6) * (this.S.riding ? 0 : 1);
-    if (ml > 0.01) {
-      mx /= ml; mz /= ml;
-      let nx = p.x + mx * speed * dt, nz = p.z + mz * speed * dt;
-      [nx, nz] = this.collide(nx, nz, 0.42);
-      // too steep to climb
-      if (land.normalAt(nx, nz)[1] < 0.62 && land.heightAt(nx, nz) > p.y) { nx = p.x; nz = p.z; }
-      const movedD = Math.hypot(nx - p.x, nz - p.z);
-      p.stuck = movedD < speed * dt * 0.25 ? p.stuck + dt : 0;
-      if (p.stuck > 1.2) { p.dest = null; p.destThing = null; p.stuck = 0; }
-      p.x = nx; p.z = nz;
-      const want = Math.atan2(-mz, mx);
-      p.yaw += angDiff(want, p.yaw) * Math.min(1, dt * 12);
-      p.gait = lerp(p.gait, 1, Math.min(1, dt * 8));
-      p.phase = (p.phase + dt * (speed > 7 ? 2.1 : 1.75)) % 1;
-      // the camera drifts round to look where you are going (never a full about-face), unless you have just set it yourself
-      if (performance.now() - (this.lastLook || 0) > 2500) this.cam.yaw += Math.sin(angDiff(Math.atan2(-mx, -mz), this.cam.yaw)) * 0.8 * dt;
-    } else {
-      p.gait = lerp(p.gait, 0, Math.min(1, dt * 9));
-    }
-    p.y = land.heightAt(p.x, p.z);
-    p.disturber.x = p.x; p.disturber.z = p.z;
-    p.gestureT -= dt;
-    if (p.gestureT <= 0 && p.gesture !== 'sit' && p.gesture !== 'work') p.gesture = null;
-    posePerson(p.ent.bones, { phase: p.phase, gait: p.gait, time, gesture: p.gesture, seed: 0 });
-    m4.rotation(p.ent.model, 0, 1, 0, p.yaw);
-    p.ent.model[12] = p.x; p.ent.model[13] = p.y; p.ent.model[14] = p.z;
-
-    // --- townsfolk
-    for (const id in this.npcs) {
-      const n = this.npcs[id];
-      n.ent.hidden = !!(n.show && !n.show(this));
-      if (n.ent.hidden) continue;
-      let gait = 0;
-      if (n.path) {
-        const dx = n.path.x - n.x, dz = n.path.z - n.z, d = Math.hypot(dx, dz);
-        if (d < 0.3) { const done = n.path.done; n.path = null; done && done(); }
-        else {
-          const sp = n.path.speed * dt;
-          n.x += (dx / d) * Math.min(sp, d); n.z += (dz / d) * Math.min(sp, d);
-          n.yaw += angDiff(Math.atan2(-dz, dx), n.yaw) * Math.min(1, dt * 10);
-          gait = 1;
-          n.phase = (n.phase + dt * 1.7) % 1;
-        }
-      } else {
-        const dx = p.x - n.x, dz = p.z - n.z, d = Math.hypot(dx, dz);
-        const want = d < 9 || n.speaking ? Math.atan2(-dz, dx) : n.home[2];
-        n.yaw += angDiff(want, n.yaw) * Math.min(1, dt * 4);
+  // ------------------------------------------------------------------ the frame
+  // real seconds: slow motion and screen feel run on the wall clock
+  real(dt) {
+    if (!this.active || this.paused) return;
+    const post = this.engine.post, p = this.p;
+    if (this.slowT > 0) { this.slowT -= dt; this.timeScale = lerp(this.timeScale, this.slowScale, Math.min(1, dt * 14)); }
+    else this.timeScale = lerp(this.timeScale, 1, Math.min(1, dt * 5));
+    post.deadEye = lerp(post.deadEye, this.slowT > 0 ? 0.75 : 0, Math.min(1, dt * 6));
+    post.hurt = Math.max(p.hp > 0 && p.hp <= p.max * 0.25 ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0, post.hurt - dt * 2.2);
+    this.shakeN = Math.max(0, this.shakeN - dt * 3.2);
+    const s = this.shakeN * this.shakeN * 0.5;
+    this.engine.cam.jit = s > 0.001 ? [(Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s] : null;
+    for (const l of this.lights) { l.life -= dt; l.intensity = Math.max(0, l.life / l.ttl); }
+    this.lights = this.lights.filter((l) => { if (l.life > 0) return true; const i = this.engine.lights.indexOf(l); if (i >= 0) this.engine.lights.splice(i, 1); return false; });
+    if (p.dead) {
+      p.deadT += dt;
+      if (p.deadT > 1.9 && !this.dying) {
+        this.dying = true;
+        this.ui.card({ kick: 'Killed by ' + this.deathBy, title: 'DEAD', lines: 'The desert keeps what it is given.\nYou get another try, from just before.', buttons: ['TRY AGAIN', 'TITLE'] }).then((i) => {
+          this.dying = false;
+          if (i === 1) this.onQuit && this.onQuit(); else this.retry();
+        });
       }
-      n.gait = lerp(n.gait, gait, Math.min(1, dt * 8));
-      n.y = land.heightAt(n.x, n.z);
-      posePerson(n.ent.bones, { phase: n.phase, gait: n.gait, time, gesture: n.speaking ? 'talk' : n.gesture || n.idle, seed: n.seed });
-      m4.rotation(n.ent.model, 0, 1, 0, n.yaw);
-      n.ent.model[12] = n.x; n.ent.model[13] = n.y; n.ent.model[14] = n.z;
     }
+  }
 
-    // --- what is in front of you
+  update(dt) {
+    if (!this.active || this.paused) return;
+    const S = this.S, p = this.p, land = this.land, eng = this.engine, C = this.combat, time = eng.time;
+    eng.atmo.hour = S.hour;
+    this.dark = eng.atmo.env.night > 0.5;
     if (!this.busy) {
-      let best = null, bd = 1e9;
-      for (const t of this.things) {
-        if (t.show && !t.show(this)) continue;
-        const d = Math.hypot(t.x - p.x, t.z - p.z);
-        const score = (d / t.r) * (t.npc ? 0.55 : 1); // people come first when you stand close to them
-        if (d < t.r && score < bd) { bd = score; best = t; }
+      if (this.chapter.frozen !== true) S.hour = (S.hour + dt / 1500) % 24;
+      this.chapter.update(dt);
+      if (this.auto && !p.dead) this.autoplay(dt);
+      if (!p.dead) this.control(dt);
+      C.update(dt);
+      // a fight just ended
+      if (this.wasHot && !C.hot && !p.dead) {
+        if (this.fight.kills && p.hp <= p.max * 0.25) S.deeds.closeCalls = (S.deeds.closeCalls || 0) + 1;
+        this.fight = {};
+      }
+      this.wasHot = C.hot;
+    }
+    this.pose(dt, time);
+    this.people(dt, time);
+    this.horse(dt, time);
+    this.camera(dt);
+    this.words(dt, time);
+    const ctx = this.context();
+    this.ui.hud(this, ctx, this.chapter.objective(), this.boss && !this.boss.dead ? this.boss : null);
+  }
+
+  control(dt) {
+    const p = this.p, S = this.S, land = this.land, C = this.combat;
+    for (const k of ['fireCd', 'rollCd', 'inv', 'hurtT', 'throwT']) if (p[k] > 0) p[k] -= dt;
+    p.recoil = Math.max(0, p.recoil - dt * 7); p.flinch = Math.max(0, p.flinch - dt * 4);
+    // who are you pointing at
+    this.pickT = (this.pickT || 0) - dt;
+    if (this.pickT <= 0) {
+      this.pickT = 0.12;
+      const w = GUNS[S.weapon], range = w.melee ? 30 : w.range, cam = this.engine.cam;
+      let best = null, bs = 1e9;
+      for (const a of C.foes()) {
+        const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz);
+        if (d > range || (!a.alert && d > 45)) continue;
+        if (!C.open(p.x, p.y + 1.45, p.z, a.x, a.y + 1.1, a.z)) continue;
+        const front = (dx * cam.fwd[0] + dz * cam.fwd[2]) / (d || 1);
+        const s = d * (1.6 - 0.6 * front) * (a.id === this.lock ? 0.35 : this.target === a ? 0.8 : 1) * (a.state === 'lock' || a.fanT > 0 ? 0.7 : 1);
+        if (s < bs) { bs = s; best = a; }
       }
       this.target = best;
     }
-    this.refreshContext();
+    if (this.target && this.target.dead) this.target = null;
+    // reloading and healing take time
+    if (p.reloadT > 0) {
+      p.reloadT -= dt;
+      if (p.reloadT <= 0) { const w = GUNS[S.weapon], n = Math.min(w.mag - (S.loaded[S.weapon] || 0), S.ammo[w.ammo]); S.loaded[S.weapon] = (S.loaded[S.weapon] || 0) + n; S.ammo[w.ammo] -= n; this.sfx('cock'); }
+    }
+    if (p.healT > 0) { p.healT -= dt; if (p.healT <= 0) { p.hp = Math.min(p.max, p.hp + 6); this.float(p.x, p.y + 2.4, p.z, '+6', GREEN); for (let i = 0; i < 10; i++) this.particles.emit(KIND.heal, p.x + (Math.random() - 0.5), p.y + 0.6 + Math.random(), p.z + (Math.random() - 0.5), 0, 1.5, 0, 0.9, 1); } }
+    if (p.slashT > 0) {
+      p.slashT -= dt;
+      if (!p.struck && p.slashT < 0.17) {
+        p.struck = true;
+        for (const a of C.foes()) {
+          const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz);
+          if (d < 2.5 * (a.k.mounted ? 1.3 : 1) && Math.abs(angDiff(Math.atan2(-dz, dx), p.yaw)) < 1.25) { C.damage(a, (S.knife ? 3 + (S.perks.close ? 2 : 0) : 1) * (a.alert ? 1 : 2), { how: 'knife', by: 'p', d }); this.sfx('stab'); this.shake(0.2); }
+        }
+      }
+    }
+    // feet
+    let [mx, mz] = this.moveDir();
+    const ml = Math.hypot(mx, mz);
+    let speed = 0, vx = 0, vz = 0;
+    if (p.rollT > 0) { p.rollT -= dt; speed = 11.5; vx = p.rollDir[0] * speed; vz = p.rollDir[1] * speed; }
+    else if (p.mounted) {
+      const want = ml > 0.1 ? Math.atan2(-mz, mx) : p.yaw;
+      if (ml > 0.1) p.yaw += clamp(angDiff(want, p.yaw), -3 * dt, 3 * dt);
+      p.speed = lerp(p.speed || 0, ml > 0.1 ? 4 + 9.2 * Math.min(1, ml) : 0, Math.min(1, dt * (ml > 0.1 ? 1.6 : 2.6)));
+      vx = Math.cos(p.yaw) * p.speed; vz = -Math.sin(p.yaw) * p.speed;
+      if (p.speed > 6 && Math.random() < dt * 22) this.particles.emit(KIND.dust, p.x - Math.cos(p.yaw), p.y + 0.15, p.z + Math.sin(p.yaw), (Math.random() - 0.5) * 2, 0.6 + Math.random(), (Math.random() - 0.5) * 2, 1.3, 1.1);
+    } else if (ml > 0.08 && p.healT <= 0) {
+      speed = 5.9 * Math.min(1, ml) * (p.slashT > 0 ? 0.5 : 1);
+      vx = (mx / ml) * speed; vz = (mz / ml) * speed;
+      if (!this.in.fire && !this.fireOnce && p.fireCd <= 0) p.yaw += angDiff(Math.atan2(-mz, mx), p.yaw) * Math.min(1, dt * 12);
+    }
+    if (vx || vz) {
+      let [nx, nz] = this.collide(p.x + vx * dt, p.z + vz * dt, p.mounted ? 0.9 : 0.42);
+      if (land.normalAt(nx, nz)[1] < 0.6 && land.heightAt(nx, nz) > p.y) { nx = p.x; nz = p.z; if (p.mounted) p.speed *= 0.5; }
+      p.vx = (nx - p.x) / dt; p.vz = (nz - p.z) / dt;
+      p.x = nx; p.z = nz;
+    } else { p.vx = 0; p.vz = 0; }
+    p.y = land.heightAt(p.x, p.z);
+    this.disturber.x = p.x; this.disturber.z = p.z; this.disturber.radius = p.mounted ? 3.2 : 1.6;
+    // trigger
+    if ((this.in.fire || this.fireOnce) && !p.dead) this.fire();
+    if (this.fireOnce && !this.in.fire) this.aimPt = null; // a tap is one shot at that spot, not a standing order
+    this.fireOnce = false;
+    if (this.target && (this.in.fire || p.fireCd > 0 || p.reloadT > 0) && !p.mounted && p.rollT <= 0) p.yaw += angDiff(Math.atan2(-(this.target.z - p.z), this.target.x - p.x), p.yaw) * Math.min(1, dt * 14);
+  }
 
-    // --- camera
-    const cam = eng.cam, fo = this.focus;
-    const kc = 1 - Math.exp(-dt * (fo ? 3.2 : 7));
-    const gx = fo ? fo.x : p.x, gy = fo ? fo.y : p.y + 1.5, gz = fo ? fo.z : p.z;
+  pose(dt, time) {
+    const p = this.p, S = this.S, sp = Math.hypot(p.vx, p.vz);
+    if (p.mounted) {
+      p.phase = (p.phase + dt * (0.9 + sp * 0.125)) % 1;
+      poseHorse(this.rideEnt.bones, p.phase, clamp(sp / 9.5, 0, 1), time);
+      const m = this.rideEnt.model, slope = (this.land.heightAt(p.x + Math.cos(p.yaw) * 1.2, p.z - Math.sin(p.yaw) * 1.2) - this.land.heightAt(p.x - Math.cos(p.yaw) * 1.2, p.z + Math.sin(p.yaw) * 1.2)) / 2.4;
+      m4.rotation(m, 0, 1, 0, p.yaw);
+      m4.rotation(_r, 0, 0, 1, Math.atan(slope) * 0.8);
+      m4.mul(m, m, _r);
+      m[12] = p.x; m[13] = p.y + 0.02; m[14] = p.z;
+      this.rideEnt.hit = p.hurtT > 0.3 ? 1 : 0;
+      return;
+    }
+    p.gait = lerp(p.gait, sp > 0.5 && p.rollT <= 0 ? 1 : 0, Math.min(1, dt * 9));
+    p.phase = (p.phase + dt * (1.0 + sp * 0.14)) % 1;
+    const w = GUNS[S.weapon], armed = !w.melee;
+    const gesture = p.dead ? null : p.healT > 0 || p.reloadT > 0 ? 'reload' : p.slashT > 0 || p.throwT > 0 ? 'slash' : armed && (this.in.fire || p.fireCd > 0 || (this.target && this.combat.hot)) ? (S.weapon === 'rifle' || S.weapon === 'shotgun' ? 'long' : 'aim') : null;
+    posePerson(this.ent.bones, { phase: p.phase, gait: p.gait, time, seed: 0, gesture, act: p.slashT > 0 ? 1 - p.slashT / 0.32 : p.throwT > 0 ? 1 - p.throwT / 0.4 : 0, recoil: p.recoil, flinch: p.flinch, tuck: p.rollT > 0 ? 1 : 0 });
+    const m = this.ent.model;
+    m4.rotation(m, 0, 1, 0, p.rollT > 0 ? Math.atan2(-p.rollDir[1], p.rollDir[0]) : p.yaw);
+    if (p.rollT > 0) { m4.rotationAbout(_r, [0, 0.75, 0], 0, 0, 1, -(1 - p.rollT / 0.44) * TAU); m4.mul(m, m, _r); }
+    if (p.dead) { m4.rotation(_r, 0, 0, 1, -Math.min(1, p.deadT / 0.5) * 1.5); m4.mul(m, m, _r); }
+    m[12] = p.x; m[13] = p.y + (p.dead ? 0.06 : 0); m[14] = p.z;
+    this.ent.hit = p.hurtT > 0.3 ? 1 : 0;
+  }
+  people(dt, time) {
+    const p = this.p;
+    for (const id in this.npcs) {
+      const n = this.npcs[id];
+      if (n.fighting) continue; // the fight is moving them
+      n.ent.hidden = !!(n.show && !n.show(this));
+      if (n.ent.hidden) continue;
+      const dx = p.x - n.x, dz = p.z - n.z, d = Math.hypot(dx, dz);
+      n.yaw += angDiff(d < 9 || n.speaking ? Math.atan2(-dz, dx) : n.home[2], n.yaw) * Math.min(1, dt * 4);
+      n.y = this.land.heightAt(n.x, n.z);
+      posePerson(n.ent.bones, { phase: 0, gait: 0, time, gesture: n.speaking ? 'talk' : n.idle, seed: n.seed });
+      m4.rotation(n.ent.model, 0, 1, 0, n.yaw);
+      n.ent.model[12] = n.x; n.ent.model[13] = n.y; n.ent.model[14] = n.z;
+    }
+  }
+  horse(dt, time) {
+    const d = this.dot, p = this.p;
+    if (p.mounted) return;
+    d.ent.hidden = !!(this.chapter.hideDot && this.chapter.hideDot());
+    let sp = 0;
+    if (d.call) {
+      const dx = p.x - d.x, dz = p.z - d.z, l = Math.hypot(dx, dz);
+      if (l < 3.2) d.call = false;
+      else { sp = Math.min(13, l * 1.2 + 3); const [x, z] = this.collide(d.x + (dx / l) * sp * dt, d.z + (dz / l) * sp * dt, 0.9); d.x = x; d.z = z; d.yaw += angDiff(Math.atan2(-dz, dx), d.yaw) * Math.min(1, dt * 5); }
+    }
+    d.phase = (d.phase + dt * (0.9 + sp * 0.125)) % 1;
+    poseHorse(d.ent.bones, d.phase, clamp(sp / 9, 0, 1), time + 3);
+    m4.rotation(d.ent.model, 0, 1, 0, d.yaw);
+    d.ent.model[12] = d.x; d.ent.model[13] = this.land.heightAt(d.x, d.z); d.ent.model[14] = d.z;
+  }
+  camera(dt) {
+    const cam = this.engine.cam, p = this.p, fo = this.focus, hot = this.combat.hot;
+    const sp = Math.hypot(p.vx, p.vz);
+    // drift round behind you when travelling, never in a fight, never right after you set it yourself
+    const free = performance.now() - (this.lastLook || 0) > 2200;
+    if (!fo && !hot && sp > 2 && free) this.cam.yaw += Math.sin(angDiff(Math.atan2(-p.vx, -p.vz), this.cam.yaw)) * (p.mounted ? 1.3 : 0.8) * dt;
+    // in a fight: if the one you are marking is off to the side or behind, come round to them
+    const tg = this.target;
+    if (!fo && hot && tg && free) {
+      const off = angDiff(Math.atan2(p.x - tg.x, p.z - tg.z), this.cam.yaw);
+      if (Math.abs(off) > 0.5) this.cam.yaw += clamp(off, -1, 1) * 1.5 * dt;
+    }
+    const kc = 1 - Math.exp(-dt * (fo ? 3.2 : 8));
+    const gx = fo ? fo.x : p.x + p.vx * 0.12, gy = fo ? fo.y : p.y + (p.mounted ? 2.3 : 1.55), gz = fo ? fo.z : p.z + p.vz * 0.12;
     cam.target[0] = lerp(cam.target[0], gx, kc); cam.target[1] = lerp(cam.target[1], gy, kc); cam.target[2] = lerp(cam.target[2], gz, kc);
-    cam.pitch = lerp(cam.pitch, fo ? fo.pitch : this.cam.pitch, kc);
+    let wantD = fo ? fo.dist : this.cam.dist * (p.mounted ? 1.35 : 1) * (hot ? 1.25 : 1) + sp * 0.12;
+    // a wall in the way: crane up over the roofs before giving up distance
+    let wantP = fo ? fo.pitch : this.cam.pitch;
+    if (!fo) {
+      const sy0 = Math.sin(cam.yaw), cy0 = Math.cos(cam.yaw), T = cam.target;
+      const clear = (pt) => { const c = Math.cos(pt), s = Math.sin(pt); for (let t = 1.5; t < wantD; t += 0.8) if (this.blocked(T[0] + sy0 * c * t, T[1] + s * t, T[2] + cy0 * c * t)) return false; return true; };
+      for (let k = 0; k < 6 && !clear(wantP); k++) wantP += 0.16;
+    }
+    cam.pitch = lerp(cam.pitch, wantP, wantP > cam.pitch ? kc : kc * 0.35);
     cam.yaw += angDiff(fo ? fo.yaw : this.cam.yaw, cam.yaw) * kc;
-    let wantD = fo ? fo.dist : this.cam.dist;
-    {
-      const cp = Math.cos(cam.pitch), dx = Math.sin(cam.yaw) * cp, dy = Math.sin(cam.pitch), dz = Math.cos(cam.yaw) * cp;
-      for (let t = 1.5; t < wantD; t += 0.7) {
-        if (this.blocked(cam.target[0] + dx * t, cam.target[1] + dy * t, cam.target[2] + dz * t)) { wantD = Math.max(3.2, t - 1.2); break; }
-      }
-    }
-    cam.dist = lerp(cam.dist, wantD, wantD < cam.dist ? Math.min(1, kc * 2.5) : kc * 0.6);
+    const cp = Math.cos(cam.pitch), dx = Math.sin(cam.yaw) * cp, dy = Math.sin(cam.pitch), dz = Math.cos(cam.yaw) * cp;
+    for (let t = 1.5; t < wantD; t += 0.7) if (this.blocked(cam.target[0] + dx * t, cam.target[1] + dy * t, cam.target[2] + dz * t)) { wantD = Math.max(3.2, t - 1.2); break; }
+    cam.dist = lerp(cam.dist, wantD, wantD < cam.dist ? Math.min(1, kc * 2.5) : kc * 0.5);
+    cam.update(this.engine.w / this.engine.h || 1.6, this.land); // so this frame's words face this frame's eye
+  }
 
-    // --- objective and its compass
-    const ob = this.chapter.objective();
-    let way = '';
-    if (ob.at) {
-      const dx = ob.at[0] - p.x, dz = ob.at[1] - p.z, d = Math.hypot(dx, dz);
-      if (d > 6) {
-        const rel = angDiff(Math.atan2(dx, -dz), -cam.yaw); // bearing relative to where the camera looks
-        const arrows = ['^', '^>', '>', 'v>', 'v', '<v', '<', '<^'];
-        way = arrows[((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8] + '  ' + Math.round(d * 1.09) + ' yd';
-      }
-    }
-    this.ui.objective(ob.text, way);
-
-    // --- words in the world
+  // everything written into the world this frame
+  words(dt, time) {
+    const text = this.text, cam = this.engine.cam, eye = cam.eye, land = this.land, p = this.p;
     text.begin(cam);
     this.signs.draw(text, dt);
-    const eye = cam.eye;
+    this.combat.draw(text, time);
+    const ob = this.chapter.objective();
     for (const t of this.things) {
-      if (t.show && !t.show(this)) continue;
-      const ty = land.heightAt(t.x, t.z);
-      const d = Math.hypot(t.x - eye[0], ty - eye[1], t.z - eye[2]);
-      const isOb = ob.thing === t.id;
-      if (t.npc && (d < 24 || t.speaking)) {
-        const sz = clamp(d * 0.017, 0.2, 0.55);
-        text.line(t.name, t.x, ty + t.label + sz * 0.5, t.z, sz, t.speaking || t === this.target ? [0.8, 0.74, 0.62] : [0.5, 0.46, 0.38], { pull: 3 });
-      }
-      if (isOb && d < 420) {
-        const sz = clamp(d * 0.04, 0.5, 9);
-        text.line('!', t.x, ty + (t.npc ? t.label + 0.5 : t.label) + sz * (0.9 + 0.18 * Math.sin(time * 4)), t.z, sz, EMBER, { emis: 0.9, pull: 2 });
-      }
+      if (t.fighting || (t.show && !t.show(this))) continue;
+      const ty = land.heightAt(t.x, t.z), d = Math.hypot(t.x - eye[0], ty - eye[1], t.z - eye[2]);
+      if (t.npc && (d < 26 || t.speaking)) text.line(t.name, t.x, ty + 2.25, t.z, clamp(d * 0.017, 0.2, 0.55), t.speaking ? [0.85, 0.8, 0.66] : [0.5, 0.46, 0.38], { pull: 3 });
       t.draw && t.draw(this, text, time, d);
     }
-    if (this.marker) {
-      const m = this.marker;
-      m.t += dt;
-      if (m.t < 0.8) text.planar('x', [m.x, land.heightAt(m.x, m.z) + 0.08, m.z], [0, 1, 0], 0.7 * (1 - m.t / 0.8) + 0.25, EMBER, 0.6, false);
-      else this.marker = null;
+    if (ob.at && !this.busy) {
+      const [ox, oz] = ob.at, oy = land.heightAt(ox, oz), d = Math.hypot(ox - eye[0], oy - eye[1], oz - eye[2]);
+      if (Math.hypot(ox - p.x, oz - p.z) > 4) { const sz = clamp(d * 0.04, 0.6, 12); text.line('!', ox, oy + 3 + sz * (0.9 + 0.18 * Math.sin(time * 4)), oz, sz, EMBER, { emis: 0.9, pull: 2 }); }
     }
-    // flying letters
+    // birds turning over the valley
+    for (const b of this.birds) {
+      const cx = b.f ? p.x + 60 : p.x - 30, cz = b.f ? p.z - 40 : p.z + 50, a = b.a + time * b.s;
+      text.glyph(Math.sin(time * 7 + b.a * 3) > 0 ? 'v' : '^', cx + Math.cos(a) * b.r, p.y + b.h + Math.sin(a * 2) * 3, cz + Math.sin(a) * b.r * 0.7, 1.1, [0.16, 0.14, 0.14], { lit: false });
+    }
     for (let i = this.floaters.length - 1; i >= 0; i--) {
-      const fl = this.floaters[i];
-      fl.t += dt;
-      if (fl.t < 0) continue;
-      const u = fl.t / fl.life;
+      const f = this.floaters[i];
+      f.t += dt;
+      const u = f.t / f.life;
       if (u >= 1) { this.floaters.splice(i, 1); continue; }
-      let x, y, z;
-      if (fl.home || fl.to) {
-        const tx = fl.home ? p.x : fl.to[0], ty2 = fl.home ? p.y + 1.5 : fl.to[1], tz = fl.home ? p.z : fl.to[2];
-        const e = u * u * (3 - 2 * u);
-        x = lerp(fl.x, tx, e); z = lerp(fl.z, tz, e); y = lerp(fl.y, ty2, e) + Math.sin(u * Math.PI) * fl.arc;
-      } else {
-        x = fl.x + fl.vx * fl.t; z = fl.z + fl.vz * fl.t; y = fl.y + fl.vy * fl.t - 1.2 * fl.t * fl.t;
-      }
-      const dd = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
-      text.glyph(fl.ch, x, y, z, Math.max(fl.size, dd * 0.03) * (fl.home || fl.to ? 1 : 1 - u * 0.5), fl.col, { emis: 1.1 * (1 - u * (fl.home || fl.to ? 0.2 : 0.9)) });
+      const d = Math.hypot(f.x - eye[0], f.y - eye[1], f.z - eye[2]);
+      text.line(f.text, f.x, f.y + u * 1.3, f.z, Math.max(0.42, d * 0.028), f.col, { emis: 1.3 * (1 - u * u), pull: 1.5 });
     }
     for (let i = this.barks.length - 1; i >= 0; i--) {
       const b = this.barks[i];
       b.t += dt;
       const u = b.t / b.life;
       if (u >= 1) { this.barks.splice(i, 1); continue; }
-      const dd = Math.hypot(b.x - eye[0], b.y - eye[1], b.z - eye[2]);
-      const sz = Math.max(b.size, dd * 0.034) * (0.8 + 0.4 * Math.min(1, u * 8));
-      text.line(b.text, b.x, b.y + u * 1.6, b.z, sz, b.col, { emis: 1.2 * (1 - u * u) });
+      const d = Math.hypot(b.x - eye[0], b.y - eye[1], b.z - eye[2]);
+      text.line(b.text, b.x, b.y + u * 1.4, b.z, Math.max(b.size, d * 0.034), b.col, { emis: 1.2 * (1 - u * u) });
     }
     text.flush();
   }
+
+  // ------------------------------------------------------------------ a simple gunfighter, for testing the chapter end to end
+  autoplay(dt) {
+    const p = this.p, S = this.S, C = this.combat, i = this.in;
+    i.mx = 0; i.my = 0; i.fire = false;
+    const t = this.target, foes = C.foes().filter((a) => a.alert);
+    if (p.hp <= p.max * 0.45) this.heal();
+    let danger = null;
+    for (const s of C.sticks) if (Math.hypot(s.x - p.x, s.z - p.z) < s.r + 1.5) danger = [s.x, s.z];
+    for (const b of C.bullets) { if (b.team !== 1) continue; if (b.botSees === undefined) b.botSees = Math.random() < 0.4; if (b.botSees && Math.hypot(b.x - p.x, b.z - p.z) < 4) this.roll(); }
+    for (const L of C.lines) if (L.lock > 0.3) { const px = p.x - L.x, pz = p.z - L.z, tt = px * L.dir[0] + pz * L.dir[2]; if (tt > 0 && tt < L.len && Math.hypot(px - L.dir[0] * tt, pz - L.dir[2] * tt) < 2) danger = [p.x - L.dir[2] * 3, p.z + L.dir[0] * 3]; }
+    const cy = this.engine.cam.yaw, toIn = (wx, wz) => { const fx = -Math.sin(cy), fz = -Math.cos(cy); i.my = wx * fx + wz * fz; i.mx = -wx * fz + wz * fx; };
+    this.dangerT = danger ? (this.dangerT || 0) + dt : 0;
+    if (danger && this.dangerT > 0.28) { const dx = p.x - danger[0], dz = p.z - danger[1], l = Math.hypot(dx, dz) || 1; toIn(dx / l, dz / l); this.roll(); }
+    else if (t) {
+      const dx = t.x - p.x, dz = t.z - p.z, d = Math.hypot(dx, dz) || 1, w = GUNS[S.weapon], side = Math.sin(this.engine.time * 0.9) > 0 ? 1 : -1;
+      const hand = w.melee || (!(S.loaded[S.weapon] > 0) && !(S.ammo[w.ammo] > 0));
+      const want = hand ? 1.3 : t.k.ai === 'beast' || t.k.ai === 'melee' ? 9 : 12, tol = hand ? 0.5 : 2;
+      const push = d > want + tol ? 1 : d < want - tol ? -1 : 0;
+      toIn((dx / d) * push - (dz / d) * side * 0.7, (dz / d) * push + (dx / d) * side * 0.7);
+      i.fire = true;
+      this.dynCd = (this.dynCd || 0) - dt;
+      if (S.items.dynamite > 0 && d > 9 && d < 20 && this.dynCd <= 0 && C.foes().filter((a) => Math.hypot(a.x - t.x, a.z - t.z) < 5).length >= 2) { this.throwDyn(); this.dynCd = 4; }
+    } else if (foes.length) { const a = foes[0], dx = a.x - p.x, dz = a.z - p.z, l = Math.hypot(dx, dz) || 1; toIn(dx / l, dz / l); }
+    if (!this.combat.hot && S.guns.length) for (const k of S.guns) if ((S.loaded[k] || 0) < GUNS[k].mag && S.ammo[GUNS[k].ammo] > 0 && p.reloadT <= 0) { S.weapon = k; this.reload(); break; }
+    if (S.guns.includes('colt') && S.weapon !== 'colt' && (S.loaded.colt > 0 || S.ammo.b > 0)) S.weapon = 'colt';
+  }
+  teleport(x, z) { const p = this.p; [p.x, p.z] = this.collide(x, z, 0.5); p.y = this.land.heightAt(p.x, p.z); const t = this.engine.cam.target; t[0] = p.x; t[1] = p.y + 1.6; t[2] = p.z; }
 }
+export { ENEMY };

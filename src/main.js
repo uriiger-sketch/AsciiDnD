@@ -50,11 +50,11 @@ async function start() {
   window.engine = engine;
 
   const sfx = makeSfx();
-  const game = new Game({ engine, land, world, entities, particles, weather, text, sfx });
-  const chapter = chapter1(game);
-  const tourSigns = new Signs(world.signs); // the tour and the title always show the town whole
+  const signs = new Signs(world.signs);
   let mode = 'title';
   const tour = new Tour({ engine, land, entities, particles, onLeave: () => toTitle() });
+  const game = new Game({ engine, land, world, entities, particles, weather, text, sfx, signs, strike: () => tour.strike() });
+  const chapter = chapter1(game);
   window.__game = game;
   console.log(`cast ${(performance.now() - tBoot).toFixed(0)} ms`);
 
@@ -89,10 +89,12 @@ async function start() {
       game.begin(chapter, fresh);
     });
     if (fresh && !game.ui.auto) {
+      game.paused = true;
       game.ui.show(false);
-      await game.ui.card({ kick: 'Chapter one', title: 'NOBODY', lines: 'You came in off the desert at first light.\nNo horse. No hat.\nNot one letter to your name.', buttons: ['WALK INTO TOWN'] });
+      await game.ui.card({ kick: 'Chapter one', title: 'LEFT FOR DEAD', lines: 'First light, and a railroad you do not remember.\nNo horse. No gun. No hat.\nA mouth full of sand, and somebody ringing in your ears.', buttons: ['GET UP'] });
       game.ui.show(true);
-      game.toast('Tap the ground to walk. Drag to look around.');
+      game.paused = false;
+      game.toast(coarse ? 'Left thumb moves. Drag the picture to look.' : 'WASD to move. Right-drag to look. E to talk.');
     }
   }
   function toTour() {
@@ -144,12 +146,14 @@ async function start() {
     else {
       tour.update(dt);
       text.begin(cam);
-      tourSigns.draw(text, dt);
+      signs.draw(text, dt);
       text.flush();
     }
     particles.update(dt, engine);
   }
-  window.__step = (dt, n = 1) => { for (let i = 0; i < n; i++) { engine.time += dt; step(dt); } };
+  // in the game, slow motion stretches the world's seconds but not the wall clock's
+  const scale = () => (mode === 'game' ? game.timeScale : 1);
+  window.__step = (dt, n = 1) => { for (let i = 0; i < n; i++) { if (mode === 'game') game.real(dt); const d = dt * scale(); engine.time += d; step(d); } };
   const warm = num('warm', TEST ? 1.5 : 0);
   for (let t = 0; t < warm; t += 1 / 30) { engine.time += 1 / 30; step(1 / 30); }
 
@@ -160,7 +164,8 @@ async function start() {
     window.__frames = frames;
     const real = Math.min(0.1, (now - last) / 1000);
     last = now;
-    const dt = TEST ? 1 / 30 : real;
+    if (mode === 'game') game.real(TEST ? 1 / 30 : real);
+    const dt = (TEST ? 1 / 30 : real) * scale();
     step(dt);
     engine.render(dt);
     frames++;
@@ -187,8 +192,6 @@ async function start() {
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
-  // keep progress if the page is put away
-  addEventListener('pagehide', () => { if (mode === 'game') game.save(); });
   window.__mode = { toGame, toTitle, toTour, get: () => mode };
 }
 

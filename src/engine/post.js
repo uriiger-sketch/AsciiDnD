@@ -72,6 +72,7 @@ const COMPOSITE_FS = HEADER + `
 uniform sampler2D u_tex0, u_tex1, u_tex2, u_tex3;
 uniform vec4 u_grade;   // bloom, rays, saturation, contrast
 uniform vec4 u_tint;    // rgb tint, vignette
+uniform vec2 u_feel;    // hurt (red edges), dead-eye (sepia slow time)
 uniform vec2 u_nearFar;
 in vec2 v_uv; out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -98,7 +99,9 @@ void main(){
   c = mix(vec3(l), c, u_grade.z);
   c = (c - 0.5) * u_grade.w + 0.5;
   c *= u_tint.rgb;
-  c *= 1.0 - smoothstep(0.12, 0.85, r2) * u_tint.a;
+  c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.12, 0.96, 0.74), u_feel.y);
+  c *= 1.0 - smoothstep(0.12, 0.85, r2) * (u_tint.a + u_feel.y * 0.25);
+  c += vec3(0.62, 0.03, 0.0) * (u_feel.x * smoothstep(0.06, 0.55, r2));
   float n = fract(sin(dot(gl_FragCoord.xy + fract(TIME) * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
   c += (n - 0.5) * 0.022;
   o = vec4(pow(max(c, 0.0), vec3(1.0 / 2.2)), 1.0);
@@ -118,6 +121,8 @@ export class Post {
     this.saturation = 1.08;
     this.contrast = 1.06;
     this.vignette = 0.62;
+    this.hurt = 0;
+    this.deadEye = 0;
     this.tint = [1, 1, 1];
     this.enableBloom = true;
     this.enableRays = true;
@@ -201,6 +206,7 @@ export class Post {
     this.comp.use()
       .f4('u_grade', useBloom ? this.bloom / Math.max(n - 1, 1) * 1.6 : 0, useRays ? this.raysAmount : 0, this.saturation, this.contrast)
       .f4('u_tint', this.tint[0], this.tint[1], this.tint[2], this.vignette)
+      .f2('u_feel', this.hurt, this.deadEye)
       .f2('u_nearFar', near, far);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthMask(true);

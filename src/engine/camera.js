@@ -28,11 +28,13 @@ export class Camera {
       const h = land.heightAt(eye[0], eye[2]) + 1.4;
       if (eye[1] < h) eye[1] = h;
     }
+    const j = this.jit;
+    if (j) { eye[0] += j[0]; eye[1] += j[1]; eye[2] += j[2]; }
     this.eye = eye;
     // widen the vertical field of view on tall screens so the land keeps its breadth
     const fovY = aspect < 1 ? 2 * Math.atan(Math.tan(this.fov / 2) / Math.max(aspect, 0.45) * 0.62) : this.fov;
     this.fovY = clamp(fovY, 0.2, 1.6);
-    m4.lookAt(this.view, eye, this.target, [0, 1, 0]);
+    m4.lookAt(this.view, eye, j ? [this.target[0] + j[0] * 0.5, this.target[1] + j[1] * 0.5, this.target[2] + j[2] * 0.5] : this.target, [0, 1, 0]);
     m4.perspective(this.proj, this.fovY, aspect, this.near, this.far);
     m4.mul(this.viewProj, this.proj, this.view);
     const v = this.view;

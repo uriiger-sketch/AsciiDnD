@@ -89,6 +89,8 @@ layout(location = 5) in vec4 a_aux;     // x: text level class (0 none, 1 fine, 
 uniform mat4 u_model;
 uniform vec4 u_lodP;                    // instances drawn (for tail fade), size scale
 uniform float u_fill;                   // extra light for things that must always read (people)
+uniform vec4 u_fx;                      // rim light, hit flash, dissolve 0..1, unused
+uniform vec3 u_tone;                    // added to 1: recolours a shared template
 #ifdef BONES
 uniform mat4 u_bones[${MAX_BONES}];
 #endif
@@ -119,6 +121,13 @@ void main(){
     P += vec3(sin(TIME * 4.3 + rnd * 6.28 + P.y * 1.7), 0.0, cos(TIME * 3.7 + rnd * 9.1 + P.x * 1.3)) * (k * 0.035 * (0.4 + w.z + u_wind.z));
   }
   float fade = 1.0 - smoothstep(0.82, 1.0, float(gl_InstanceID) / u_lodP.x);
+  if (u_fx.z > 0.0) {
+    // the body comes apart into the letters it was set in
+    float dz = u_fx.z;
+    if (rnd < dz * 1.2 - 0.12) { gl_Position = CULL; return; }
+    P += (N * 0.7 + vec3(sin(rnd * 40.0) * 0.4, 1.3, cos(rnd * 31.0) * 0.4)) * (dz * dz * (0.5 + rnd * 2.2));
+    fade *= 1.0 - dz * 0.5;
+  }
   float hW = a_size * sc * u_lodP.y * fade;
 #ifdef OCCLUDER
   // top-down height splat into the local shadow window
@@ -142,9 +151,12 @@ void main(){
   bool soft = (flags & 32u) != 0u;
   vec3 Nl = soft && dot(N, v) < 0.0 ? -N : N;
   vec3 irr = irradiance(P + N * 0.45, Nl, soft ? 0.5 : 0.12, sh);
-  vec3 alb = a_color.rgb * a_color.rgb;
+  vec3 alb = a_color.rgb * a_color.rgb * max(vec3(0.0), 1.0 + u_tone);
   vec3 lit = alb * irr * EXPOSURE;
   lit += alb * u_fill;
+  if (u_fx.x > 0.0) lit += (u_sunColor.rgb * (u_sunDir.w * 0.55 * sh) + u_ambSky.rgb * 0.9) * (pow(1.0 - abs(dot(N, v)), 2.4) * u_fx.x * EXPOSURE);
+  lit = mix(lit, vec3(2.4, 2.1, 1.7), u_fx.y);
+  lit += vec3(2.2, 1.0, 0.3) * (u_fx.z * (1.0 - u_fx.z) * 2.0);
   if ((flags & 64u) != 0u) lit = alb;
   float em = a_color.a * ((flags & 8u) != 0u ? NIGHT * (0.8 + 0.2 * sin(TIME * 7.0 + rnd * 40.0)) : 1.0);
   lit += alb * em * 3.2;
@@ -388,10 +400,10 @@ export class EntityLayer {
   _draw(engine, prog, occluder) {
     const gl = this.gl, cam = engine.cam;
     prog.use();
-    const uL = prog.u('u_lodP'), uB = prog.u('u_bones[0]'), uM = prog.u('u_model'), uF = prog.u('u_fill');
+    const uL = prog.u('u_lodP'), uB = prog.u('u_bones[0]'), uM = prog.u('u_model'), uF = prog.u('u_fill'), uX = prog.u('u_fx'), uT = prog.u('u_tone');
     let drawn = 0;
     for (const e of this.list) {
-      if (e.hidden) continue;
+      if (e.hidden || (occluder && e.dis > 0.3)) continue;
       const x = e.model[12], y = e.model[13], z = e.model[14];
       const d = Math.hypot(x - cam.eye[0], y - cam.eye[1], z - cam.eye[2]);
       const lod = occluder ? { n: e.template.count, scale: 1, fadeN: 1e12 } : lodFor(e.template.avg, d, engine.focal, (e.minPx || 5) * engine.dpr, e.template.count);
@@ -399,6 +411,8 @@ export class EntityLayer {
       gl.uniformMatrix4fv(uM, false, e.model);
       gl.uniformMatrix4fv(uB, false, e.bones);
       if (uF) gl.uniform1f(uF, e.fill || 0);
+      if (uX) gl.uniform4f(uX, e.rim || 0, e.hit || 0, e.dis || 0, 0);
+      if (uT) { const t = e.tone; gl.uniform3f(uT, t ? t[0] : 0, t ? t[1] : 0, t ? t[2] : 0); }
       gl.uniform4f(uL, lod.fadeN, lod.scale, 0, 0);
       gl.bindVertexArray(e.template.vao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lod.n);
