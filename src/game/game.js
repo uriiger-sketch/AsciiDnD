@@ -10,6 +10,7 @@ import { coyote, LOOKS } from '../world/creatures.js';
 import { barrel } from '../world/props.js';
 import { Combat, ENEMY } from './combat.js';
 import { UI } from './ui.js';
+import { Inspector } from './inspect.js';
 
 const SAVE_KEY = 'sundown.leftfordead.v1';
 const EMBER = [1.0, 0.55, 0.18], CREAM = [0.94, 0.88, 0.74], GOLD = [1, 0.85, 0.3], GREEN = [0.6, 1, 0.6], RED = [1, 0.3, 0.2];
@@ -208,7 +209,7 @@ export class Game {
 
   // ------------------------------------------------------------------ your body
   give(k, n = 1) {
-    const S = this.S;
+    const S = this.S, fresh = k === 'knife' ? !S.knife : !!GUNS[k] && !GUNS[k].melee && !S.guns.includes(k);
     if (k === 'money') S.money += n;
     else if (k === 'b' || k === 's') S.ammo[k] += n;
     else if (k === 'knife') { S.knife = 1; if (S.weapon === 'fists') S.weapon = 'knife'; }
@@ -218,6 +219,17 @@ export class Game {
       S.loaded[k] = GUNS[k].mag; S.weapon = k;
       this.ent.template = this.T.you;
     } else S.items[k] = (S.items[k] || 0) + n;
+    if (fresh) this.inspect(k);
+  }
+  // A weapon put in your hands gets its moment: it turns on black in the armoury view
+  // (src/game/inspect.js). Never in a fight, never for the test players (ui.auto), and not while
+  // a tool steps the frames by hand (window.__pause: there would be nothing to watch). The ledger
+  // opens it on purpose: o.ledger.
+  inspect(k, o = {}) {
+    if (!this.active || this.p.dead) return null;
+    if (!o.ledger && (this.ui.auto || window.__pause || this.combat.hot)) return null;
+    this.inspector = this.inspector || new Inspector(this);
+    return this.inspector.show(k, o);
   }
   collect(k, n) {
     this.give(k, n);

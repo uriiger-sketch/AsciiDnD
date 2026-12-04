@@ -169,6 +169,28 @@
   @media (max-width: 520px) { .lab { min-width: 36px; } .read .wide { display: none; } .sub { max-width: 14em; } }
   @media (max-height: 460px) { #pad { grid-template-columns: 56px 74px; grid-template-rows: 34px 38px 74px; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); } .slot { height: 46px; } .slot pre { font-size: 8px; } #vitals { padding-bottom: 6px; } #toasts { top: 16%; } }
   @media (max-height: 460px) and (min-width: 880px) { #pad { bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); } }
+  /* ---- the armoury: one weapon turning on black (src/game/inspect.js) ---- */
+  body.inspecting #game, body.inspecting #journal { visibility: hidden; }
+  #inspect { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; justify-content: space-between; align-items: center; text-align: center;
+    padding-block: calc(env(safe-area-inset-top, 0px) + 16px) calc(env(safe-area-inset-bottom, 0px) + 14px); cursor: pointer; touch-action: none; }
+  #inspect .iTop, #inspect .iBot { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; text-shadow: 0 0 18px #000, 0 1px 4px #000; }
+  #inspect .word { font-size: clamp(22px, 6.4vw, 38px); }
+  #inspect .lines { font-size: 12.5px; color: var(--dim); font-style: italic; }
+  #inspect.line .word { color: transparent; -webkit-text-stroke: 1px var(--dim); text-shadow: none; }
+  .iChips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; max-width: 92vw; }
+  .iChip { border: 1px solid var(--rule); background: rgba(8, 7, 11, 0.7); padding: 4px 10px 5px; letter-spacing: 0.08em; font-size: 12px; color: var(--ink); white-space: pre; }
+  .iChip b { margin-right: 9px; letter-spacing: 0.12em; }
+  #inspect.line .iChip { border-style: dashed; color: var(--faint); }
+  #inspect.line .iChip b { color: var(--faint); }
+  .iNav { display: flex; align-items: center; gap: 14px; pointer-events: auto; }
+  .iHint { color: var(--faint); letter-spacing: 0.22em; font-size: 10px; text-transform: uppercase; animation: blink 2.2s steps(2) infinite; }
+  .iArrow { display: none; min-width: 44px; min-height: 36px; letter-spacing: 0; }
+  #inspect.ledger .iArrow { display: inline-block; }
+  .iVeil { position: fixed; inset: 0; background: #000; opacity: 1; pointer-events: none; transition: opacity 0.26s ease-in; }
+  .iVeil.off { opacity: 0; transition: opacity 0.7s ease-out; }
+  #journal .arm { letter-spacing: 0.14em; }
+  #journal .arm.no { color: var(--faint); border-style: dashed; }
+  @media (prefers-reduced-motion: reduce) { .iHint { animation: none; } .iVeil, .iVeil.off { transition: none; } }
   @media (prefers-reduced-motion: reduce) { #fade { transition: none; } .banner { animation: none; } .toast, #dlgMore, .btn.hot, #hpOn.low, .slot.hot { animation: none; } }
 </style>
 
@@ -212,6 +234,7 @@
 
 <div id="journal" class="gut" hidden><div class="in" id="journalIn"></div></div>
 <div id="fade"></div>
+<div id="inspect" class="gut" hidden></div>
 <div id="card" class="veil gut" hidden></div>
 
 <div id="title" class="veil gut" hidden>

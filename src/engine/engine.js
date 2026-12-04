@@ -34,6 +34,7 @@ export class Engine {
     this.inkGamma = 0.72;
     this.levelGamma = 0.46;
     this.stats = { field: 0, proxies: 0, glyphs: 0 };
+    this.solo = null; // an isolated view (see renderSolo); while set, the world is not drawn
   }
 
   init(land) {
@@ -138,6 +139,7 @@ export class Engine {
   }
 
   render(dt) {
+    if (this.solo) return this.renderSolo(dt);
     const gl = this.gl;
     this.time += dt;
     this.resize();
@@ -199,5 +201,43 @@ export class Engine {
       }
     }
     this.post.end(sunUV, sunStrength, cam.near, cam.far);
+  }
+
+  // One thing on black, for looking at closely (the armoury). solo: { layer (draws in opaque()),
+  // cam, atmo ({ env, windDir, windPhase, flash, flashPos }: its own light), lights, engine and
+  // post (settings to wear for the frame), update(dt) }. No land, sky, shadows, fog or world
+  // layers; the post chain still blooms and grades it. Everything borrowed is handed back.
+  renderSolo(dt) {
+    const gl = this.gl, s = this.solo, post = this.post;
+    this.time += dt;
+    this.resize();
+    if (s.update) s.update(dt, this);
+    if (this.solo !== s) return this.render(0);
+    const keep = { cam: this.cam, atmo: this.atmo, lights: this.lights, disturbers: this.disturbers, focus: this.focus }, keepE = {}, keepP = {};
+    for (const k in s.engine) { keepE[k] = this[k]; this[k] = s.engine[k]; }
+    for (const k in s.post) { keepP[k] = post[k]; post[k] = s.post[k]; }
+    Object.assign(this, { cam: s.cam, atmo: s.atmo, lights: s.lights || [], disturbers: [], focus: null });
+    s.cam.update(this.w / this.h, null);
+    this.writeFrame();
+    bindTex(gl, UNIT.u_atlas, this.atlas.tex, gl.TEXTURE_2D_ARRAY);
+    bindTex(gl, UNIT.u_ramps, this.atlas.ramps);
+    bindTex(gl, UNIT.u_noise, this.noiseTex);
+    bindTex(gl, UNIT.u_shadowG, this.noShadow);
+    bindTex(gl, UNIT.u_shadowL, this.noShadow);
+    post.begin();
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clearColor(0, 0, 0, 0);
+    this.stats.glyphs = 0;
+    s.layer.opaque(this);
+    gl.bindVertexArray(null);
+    post.end(null, 0, s.cam.near, s.cam.far);
+    Object.assign(this, keep, keepE);
+    Object.assign(post, keepP);
   }
 }
