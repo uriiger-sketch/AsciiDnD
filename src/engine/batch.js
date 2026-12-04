@@ -97,7 +97,7 @@ layout(location = 3) in vec4 a_nrm;
 layout(location = 4) in uvec4 a_info;   // glyph or ramp, flags, random, bone
 layout(location = 5) in vec4 a_aux;     // x: text level class (0 none, 1 fine, 2 middle, 3 coarse)
 uniform mat4 u_model;
-uniform vec4 u_lodP;                    // instances drawn (for tail fade), size scale
+uniform vec4 u_lodP;                    // instances drawn (for tail fade), size scale, 1 = may be cut away round the player
 uniform float u_fill;                   // extra light for things that must always read (people)
 uniform vec4 u_fx;                      // rim light, hit flash, dissolve 0..1, unused
 uniform vec3 u_tone;                    // added to 1: recolours a shared template
@@ -150,6 +150,12 @@ void main(){
 #else
   vec3 tc = u_camPos.xyz - P; float d = length(tc); vec3 v = tc / d;
   if ((flags & 32u) == 0u && dot(N, v) < -0.14) { gl_Position = CULL; return; }
+  if (u_lodP.z > 0.5) {
+    // a hole round the player through whatever stands in the way, its edge set in smaller type
+    float keep = focusKeep(P);
+    if (keep < 0.06) { gl_Position = CULL; return; }
+    hW *= mix(0.35, 1.0, keep);
+  }
   // typeset panels come in three sizes; show whichever is legible at this distance
   float cls = a_aux.x * 255.0;
   if (cls > 0.5) {
@@ -423,7 +429,7 @@ export class StaticBatch {
       const dz = Math.max(c.min[2] - cam.eye[2], 0, cam.eye[2] - c.max[2]);
       const lod = noLod ? { n: c.count, scale: 1, fadeN: 1e12 } : lodFor(c.avg, Math.hypot(dx, dy, dz) + this.cs * 0.25, focal, minPx, c.count);
       if (lod.n < 1) continue;
-      gl.uniform4f(uL, lod.fadeN, lod.scale, 0, 0);
+      gl.uniform4f(uL, lod.fadeN, lod.scale, 1, 0);
       gl.bindVertexArray(c.vao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lod.n);
       drawn += lod.n;

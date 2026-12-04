@@ -112,7 +112,25 @@ carries a container set-up for Railway:
 13. **The air is written.** Mist lies across the low country in strata of `~ - =`, anchored in the
     world, drifting with the wind; fire licks in `( ) ^`, smoke curls in `( ) ~`, rain rings lie
     flat on the ground.
-14. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
+14. **The sky is ruled, not filled.** Air is drawn as fine horizontal rules over a smooth wash,
+    close at the horizon and opening out toward an empty zenith; clouds are drawn shapes with
+    `( )` billows, `_` bases and gold rims toward a low sun; storms hang slanted rain curtains;
+    the moon is shaded from its own seas; now and then a meteor.
+15. **Grain.** Cloth, hide and hair know which way they run, and a glyph on a figure is picked
+    from the stroke that matches it on screen: trousers fall in `|`, sleeves follow the arm,
+    a hat brim is an ellipse of `- / \`, a mane streams. Figures are solid poster colour with a
+    drawn outline, an eye glint under the brim, a gun belt and buckle.
+16. **The ground is drawn in lines.** Wheel ruts wander down the roads, sandstone lies in level
+    beds of `=` and `-` cracked by joints, dunes ripple in `~`, the salt pan crazes into
+    polygons, and wave crests travel across the water with sun glitter on them. Grass grows in
+    tufts, dark at the root and lit at the tip.
+17. **Every building is set in its own material.** Lap siding in `= -` with staggered joints,
+    board and batten, brick in running bond, adobe with the plaster falling off, `^` shingle
+    and seamed tin; framed windows with curtains and lamplit panes, batwing doors, painted
+    signboards, a mission with a bell.
+18. **You can always be seen.** Whatever stands between the camera and you is cut open in a soft
+    hole round you, its edge set in smaller type.
+19. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
     their own glyphs, short-lived lights for muzzle flashes and blasts, tracers, shock rings,
     camera shake, a slow-motion sepia beat on the last kill of a fight.
 

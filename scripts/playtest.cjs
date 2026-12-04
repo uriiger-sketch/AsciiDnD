@@ -131,6 +131,8 @@ const fs = require('fs');
   const again = await page.evaluate(async () => {
     const g = window.__game, d = g.S.stats.deaths;
     g.fight.hard = 1; // HARD TO KILL, if earned, has already been spent this fight
+    for (let i = 0; i < 400 && g.busy; i++) await new Promise((r) => setTimeout(r, 0)); // the ending's last words
+    g.p.inv = 0; g.p.hurtT = 0; // and not still shaking off the last hit of the fight
     g.hitPlayer(99, null, 'the test', true);
     for (let i = 0; i < 80; i++) { window.__step(0.05, 1); await new Promise((r) => setTimeout(r, 0)); }
     return { deaths: g.S.stats.deaths - d, alive: !g.p.dead, hp: g.p.hp, stage: g.S.stage };

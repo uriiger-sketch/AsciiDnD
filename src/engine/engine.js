@@ -130,6 +130,8 @@ export class Engine {
     const D = this.disturbers, nd = Math.min(D.length, MAX_DISTURB);
     for (let i = 0; i < nd; i++) put(F.disturb + i * 4, D[i].x, D[i].z, D[i].radius, D[i].strength);
     put(F.counts, nl, nd, 900, 0);
+    const fo = this.focus;
+    put(F.focus, fo ? fo[0] : 0, fo ? fo[1] : 0, fo ? fo[2] : 0, fo ? fo[3] : 0);
     const gl = this.gl;
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.ubo);
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, f);

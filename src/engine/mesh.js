@@ -1,13 +1,14 @@
 // Dark "paper" geometry behind glyph text: walls, roofs, anything that must block the view.
 import { Program } from './gl.js';
-import { COMMON } from './glsl.js';
+import { COMMON, HEADER } from './glsl.js';
 
 const VS = COMMON + `
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_nrm;
 layout(location = 2) in vec3 a_col;
-out vec3 v_col;
+out vec3 v_col; out vec3 v_p;
 void main(){
+  v_p = a_pos;
   vec3 v = normalize(u_camPos.xyz - a_pos);
   vec3 n = dot(a_nrm, v) < 0.0 ? -a_nrm : a_nrm;
   float sh;
@@ -16,10 +17,16 @@ void main(){
   v_col = mix(lit, fogTint(-v), fogAmount(a_pos)) * UNDER;
   gl_Position = u_viewProj * vec4(a_pos, 1.0);
 }`;
-const FS = `#version 300 es
-precision highp float;
-in vec3 v_col; out vec4 o;
-void main(){ o = vec4(v_col, 1.0); }`;
+const FS = COMMON + `
+in vec3 v_col; in vec3 v_p; out vec4 o;
+void main(){
+  // the same hole round the player as the glyphs open, with a ragged edge
+  if (u_focus.w > 0.0) {
+    float keep = focusKeep(v_p);
+    if (keep < 0.999 && keep < hash3(ivec3(ivec2(gl_FragCoord.xy * 0.25), 3)).x) discard;
+  }
+  o = vec4(v_col, 1.0);
+}`;
 
 export class ProxyMesh {
   constructor(gl) {

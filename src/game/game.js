@@ -122,6 +122,7 @@ export class Game {
     for (const id in this.npcs) this.npcs[id].ent.hidden = true;
     this.engine.post.hurt = 0; this.engine.post.deadEye = 0;
     this.engine.cam.jit = null;
+    this.engine.focus = null;
     this.timeScale = 1;
     for (const l of this.lights) { const i = this.engine.lights.indexOf(l); if (i >= 0) this.engine.lights.splice(i, 1); }
     this.lights = [];
@@ -780,7 +781,7 @@ export class Game {
     }
     // in a fight: if the one you are marking is off to the side or behind, come round to them
     const tg = this.target;
-    if (!fo && hot && tg && free) {
+    if (!fo && hot && tg && free && !this.camPinned) { // a wall behind you outranks the enemy in front
       const off = angDiff(Math.atan2(p.x - tg.x, p.z - tg.z), this.cam.yaw);
       if (Math.abs(off) > 0.5) this.cam.yaw += clamp(off, -1, 1) * 1.5 * dt;
     }
@@ -792,17 +793,24 @@ export class Game {
     let wantP = fo ? fo.pitch : this.cam.pitch;
     if (!fo) {
       const sy0 = Math.sin(cam.yaw), cy0 = Math.cos(cam.yaw), T = cam.target;
-      const clear = (pt, yw = cam.yaw) => { const c = Math.cos(pt), s = Math.sin(pt), sy = Math.sin(yw), cy = Math.cos(yw); for (let t = 1.5; t < wantD; t += 0.8) if (this.camBlocked(T[0] + sy * c * t, T[1] + s * t, T[2] + cy * c * t)) return false; return true; };
-      if (!clear(wantP)) {
-        // first swing round to the nearest open side (out into the street), and crane up meanwhile
-        for (const off of [0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3, Math.PI]) if (clear(wantP, cam.yaw + off)) { this.cam.yaw += Math.sign(off) * Math.min(Math.abs(off), 2.6 * dt); break; }
-        for (let k = 0; k < 6 && !clear(wantP); k++) wantP += 0.16;
-      }
+      // Only solid walls make the camera move round or up; an awning just brings it in closer
+      // (it then sits under the awning with you). The crane is capped so it never looks down
+      // on a fight from above.
+      const clear = (pt, yw, test) => { const c = Math.cos(pt), s = Math.sin(pt), sy = Math.sin(yw), cy = Math.cos(yw); for (let t = 1.5; t < wantD; t += 0.8) if (test(T[0] + sy * c * t, T[1] + s * t, T[2] + cy * c * t)) return false; return true; };
+      // awnings and roofs no longer count: the see-through hole round you opens them
+      const any = (x, y, z) => this.blocked(x, y, z), wall = any;
+      // swing round to the nearest open side (out into the street), walls and awnings alike
+      this.camPinned = !clear(wantP, cam.yaw, any);
+      if (this.camPinned) for (const off of [0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3, Math.PI]) if (clear(wantP, cam.yaw + off, any)) { this.cam.yaw += Math.sign(off) * Math.min(Math.abs(off), 2.2 * dt); break; }
+      // and crane a little over a solid wall meanwhile
+      for (let k = 0; k < 3 && !clear(wantP, cam.yaw, wall); k++) wantP += 0.14;
     }
     cam.pitch = lerp(cam.pitch, wantP, wantP > cam.pitch ? kc : kc * 0.35);
     cam.yaw += angDiff(fo ? fo.yaw : this.cam.yaw, cam.yaw) * kc;
     const cp = Math.cos(cam.pitch), dx = Math.sin(cam.yaw) * cp, dy = Math.sin(cam.pitch), dz = Math.cos(cam.yaw) * cp;
-    for (let t = 1.5; t < wantD; t += 0.7) if (this.camBlocked(cam.target[0] + dx * t, cam.target[1] + dy * t, cam.target[2] + dz * t)) { wantD = Math.max(3.2, t - 1.2); break; }
+    for (let t = 1.5; t < wantD; t += 0.7) if (this.blocked(cam.target[0] + dx * t, cam.target[1] + dy * t, cam.target[2] + dz * t)) { wantD = Math.max(3.2, t - 1.2); break; }
+    // whatever still stands between the camera and you is cut open round you
+    this.engine.focus = this.busy && fo ? null : [p.x, p.y + (p.mounted ? 1.6 : 1.05), p.z, p.mounted ? 3.0 : 2.1];
     cam.dist = lerp(cam.dist, wantD, wantD < cam.dist ? Math.min(1, kc * 2.5) : kc * 0.5);
     cam.update(this.engine.w / this.engine.h || 1.6, this.land); // so this frame's words face this frame's eye
   }

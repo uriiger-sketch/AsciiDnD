@@ -15,9 +15,9 @@ export const F = {
   sunDir: 68, sunColor: 72, ambSky: 76, ambGround: 80,
   fogColor: 84, fogParams: 88, wind: 92, misc: 96,
   shadowWin: 100, world: 104, sunDisk: 108, moonDir: 112,
-  skyZenith: 116, skyHorizon: 120, flash: 124, lod: 128, counts: 132,
-  lightPos: 136, lightCol: 136 + MAX_LIGHTS * 4, disturb: 136 + MAX_LIGHTS * 8,
-  SIZE: 136 + MAX_LIGHTS * 8 + MAX_DISTURB * 4,
+  skyZenith: 116, skyHorizon: 120, flash: 124, lod: 128, counts: 132, focus: 136,
+  lightPos: 140, lightCol: 140 + MAX_LIGHTS * 4, disturb: 140 + MAX_LIGHTS * 8,
+  SIZE: 140 + MAX_LIGHTS * 8 + MAX_DISTURB * 4,
 };
 
 export const HEADER = `#version 300 es
@@ -49,6 +49,7 @@ layout(std140) uniform Frame {
   vec4 u_flash;     // lightning position xyz, intensity
   vec4 u_lod;       // spacing per metre of distance, finest spacing, glyph size factor, min glyph px
   vec4 u_counts;    // lights, disturbers, cloud height, unused
+  vec4 u_focus;     // the player: xyz, radius of the see-through hole (0 = none)
   vec4 u_lightPos[${MAX_LIGHTS}]; // xyz, radius
   vec4 u_lightCol[${MAX_LIGHTS}]; // rgb, unused
   vec4 u_disturb[${MAX_DISTURB}]; // xz, radius, strength
@@ -194,6 +195,16 @@ float inkLevel(vec3 lit, out vec3 ink){
   return pow(clamp(L, 0.0, 1.0), u_world.w) * 15.0;
 }
 const vec4 CULL = vec4(2.0, 2.0, 2.0, 1.0);
+// How much of a thing at P is left standing by the see-through hole round the player: 1 = all
+// of it, 0 = cut away. Only what is nearer the camera than the player is cut.
+float focusKeep(vec3 P){
+  if (u_focus.w <= 0.0) return 1.0;
+  vec4 fc = u_viewProj * vec4(u_focus.xyz, 1.0), gc = u_viewProj * vec4(P, 1.0);
+  if (fc.w < 0.1 || gc.w > fc.w - 0.8 || gc.w < 0.05) return 1.0;
+  vec2 dd = (gc.xy / gc.w - fc.xy / fc.w) * vec2(u_viewport.x * u_viewport.w, 1.0);
+  float rN = u_focus.w * FOCAL / fc.w / (u_viewport.y * 0.5);
+  return smoothstep(rN * 0.7, rN * 1.15, length(dd));
+}
 `;
 
 // Fragment side: sample one or two SDF glyph layers and morph between them.
