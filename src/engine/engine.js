@@ -30,7 +30,7 @@ export class Engine {
     this.lights = []; // {pos:[x,y,z], radius, color:[r,g,b], flicker}
     this.disturbers = []; // {x, z, radius, strength}
     this.layers = []; // objects with draw hooks: opaque(), ink(), light(), occluders()
-    this.underglow = 0.11;
+    this.underglow = 0.25;
     this.inkGamma = 0.72;
     this.levelGamma = 0.46;
     this.stats = { field: 0, proxies: 0, glyphs: 0 };
@@ -66,6 +66,7 @@ export class Engine {
     this.canvas.width = w;
     this.canvas.height = h;
     this.post.resize(w, h);
+    this.post.cell = Math.round(this.opts.glyphPx * dpr * 1.3);
     this.sky.resize(w, h, Math.round(this.opts.glyphPx * dpr * 1.15));
   }
 

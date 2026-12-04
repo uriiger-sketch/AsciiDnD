@@ -563,6 +563,18 @@ export class Game {
     }
     return [x, z];
   }
+  // what stops the camera: a building, or the roof over its porch (so it never ends up looking
+  // down through one at you)
+  camBlocked(x, y, z) {
+    for (const b of this.world.rects) {
+      const c = Math.cos(b.yaw), s = Math.sin(b.yaw), dx = x - b.x, dz = z - b.z, lx = dx * c - dz * s, lz = dx * s + dz * c;
+      if (Math.abs(lx) > b.hw + 0.3 || lz < -b.hd - 0.3) continue;
+      const base = this.land.heightAt(b.x, b.z);
+      if (lz < b.hd + 0.3) { if (y < base + (b.h || 8)) return true; }
+      else if (b.porch && lz < b.hd + b.porch + 0.5 && y > base + 2.4 && y < base + 4.8) return true;
+    }
+    return false;
+  }
   blocked(x, y, z, porches = false) {
     for (const b of this.world.rects) {
       const c = Math.cos(b.yaw), s = Math.sin(b.yaw), dx = x - b.x, dz = z - b.z, lz = dx * s + dz * c, front = porches && b.porch ? b.porch : 0;
@@ -780,13 +792,17 @@ export class Game {
     let wantP = fo ? fo.pitch : this.cam.pitch;
     if (!fo) {
       const sy0 = Math.sin(cam.yaw), cy0 = Math.cos(cam.yaw), T = cam.target;
-      const clear = (pt) => { const c = Math.cos(pt), s = Math.sin(pt); for (let t = 1.5; t < wantD; t += 0.8) if (this.blocked(T[0] + sy0 * c * t, T[1] + s * t, T[2] + cy0 * c * t)) return false; return true; };
-      for (let k = 0; k < 6 && !clear(wantP); k++) wantP += 0.16;
+      const clear = (pt, yw = cam.yaw) => { const c = Math.cos(pt), s = Math.sin(pt), sy = Math.sin(yw), cy = Math.cos(yw); for (let t = 1.5; t < wantD; t += 0.8) if (this.camBlocked(T[0] + sy * c * t, T[1] + s * t, T[2] + cy * c * t)) return false; return true; };
+      if (!clear(wantP)) {
+        // first swing round to the nearest open side (out into the street), and crane up meanwhile
+        for (const off of [0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3, Math.PI]) if (clear(wantP, cam.yaw + off)) { this.cam.yaw += Math.sign(off) * Math.min(Math.abs(off), 2.6 * dt); break; }
+        for (let k = 0; k < 6 && !clear(wantP); k++) wantP += 0.16;
+      }
     }
     cam.pitch = lerp(cam.pitch, wantP, wantP > cam.pitch ? kc : kc * 0.35);
     cam.yaw += angDiff(fo ? fo.yaw : this.cam.yaw, cam.yaw) * kc;
     const cp = Math.cos(cam.pitch), dx = Math.sin(cam.yaw) * cp, dy = Math.sin(cam.pitch), dz = Math.cos(cam.yaw) * cp;
-    for (let t = 1.5; t < wantD; t += 0.7) if (this.blocked(cam.target[0] + dx * t, cam.target[1] + dy * t, cam.target[2] + dz * t)) { wantD = Math.max(3.2, t - 1.2); break; }
+    for (let t = 1.5; t < wantD; t += 0.7) if (this.camBlocked(cam.target[0] + dx * t, cam.target[1] + dy * t, cam.target[2] + dz * t)) { wantD = Math.max(3.2, t - 1.2); break; }
     cam.dist = lerp(cam.dist, wantD, wantD < cam.dist ? Math.min(1, kc * 2.5) : kc * 0.5);
     cam.update(this.engine.w / this.engine.h || 1.6, this.land); // so this frame's words face this frame's eye
   }

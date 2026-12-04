@@ -231,32 +231,70 @@ void main(){
   v_fx = glyphFx(wid / (ASPECT * 0.9));
 }`;
 
-const PROXY_VS = COMMON + WATER_GLSL + `
+// The paper under the ink: the land's own colour, lit, at a fraction of full strength. Light is
+// worked out per vertex (it is smooth); what the ground is made of is worked out per pixel, so
+// sandstone beds, wet sand and the grain of the country read even where the glyphs are few.
+const PROXY_VS = COMMON + `
 layout(location = 0) in vec3 a_grid;
 layout(location = 1) in vec4 a_tile;
-out vec3 v_col;
+out vec3 v_p; out vec3 v_irr; out vec4 v_fog; out float v_sh;
 void main(){
   vec2 xz = a_tile.xy + a_grid.xy * a_tile.z;
   Terr T = terrainAt(xz);
-  float depth = T.water - T.h;
-  bool wet = depth > 0.0;
+  bool wet = T.water - T.h > 0.0;
   vec3 p = vec3(xz.x, wet ? T.water : T.h, xz.y);
   vec3 n = wet ? vec3(0.0, 1.0, 0.0) : normalize(vec3(-T.gm.x, 1.0, -T.gm.y));
-  vec3 alb = wet ? waterAlbedo(depth) : T.alb * mix(1.0, 0.8, T.mask.g);
   float sh;
-  vec3 irr = irradiance(p + n * 0.1, n, 0.15, sh);
-  vec3 lit = alb * irr * EXPOSURE;
-  float fog = fogAmount(p);
-  vec3 vd = normalize(p - u_camPos.xyz);
-  v_col = mix(lit, fogTint(vd), fog) * UNDER;
+  v_irr = irradiance(p + n * 0.1, n, 0.15, sh);
+  v_sh = sh;
+  v_fog = vec4(fogTint(normalize(p - u_camPos.xyz)), fogAmount(p));
+  v_p = p;
   p.y -= a_grid.z * a_tile.z * 0.14;
   gl_Position = u_viewProj * vec4(p, 1.0);
 }`;
 
-const PROXY_FS = `#version 300 es
-precision highp float;
-in vec3 v_col; out vec4 o;
-void main(){ o = vec4(v_col, 1.0); }`;
+const PROXY_FS = COMMON + WATER_GLSL + `
+in vec3 v_p; in vec3 v_irr; in vec4 v_fog; in float v_sh;
+out vec4 o;
+void main(){
+  vec2 xz = v_p.xz, uv = xz * u_world.y + 0.5;
+  vec4 a = textureLod(u_th, uv, 0.0);
+  vec4 mask = textureLod(u_tmask, uv, 0.0);
+  vec3 alb = textureLod(u_tcol, uv, 0.0).rgb;
+  float depth = a.w - a.x;
+  float slope = 1.0 - inversesqrt(1.0 + dot(a.yz, a.yz));
+  vec4 big = noise4(xz * 0.0043);
+  vec3 extra = vec3(0.0);
+  if (depth > 0.0) {
+    // water: depth colour, the sky lying on it at a low angle, and a path of light under the sun
+    vec3 n = waterNormal(xz), v = normalize(u_camPos.xyz - v_p);
+    vec3 wa = waterAlbedo(depth);
+    alb = depth < 0.25 ? mix(alb * 0.6, wa, depth * 4.0) : wa;
+    float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+    float spec = pow(max(dot(n, normalize(u_sunDir.xyz + v)), 0.0), 90.0);
+    extra = u_skyHorizon.rgb * (fres * 0.7) + u_sunColor.rgb * (u_sunDir.w * spec * 4.0 * v_sh);
+  } else {
+    float rock = clamp(mask.g + smoothstep(0.2, 0.42, slope), 0.0, 1.0);
+    // sandstone: horizontal beds, each its own hue, with a dark groove under every one
+    float by = a.x * 0.17 + (big.b - 0.5) * 5.0;
+    float bi = floor(by), bf = by - bi;
+    vec3 hb = hash3(ivec3(int(bi), 77, 13));
+    vec3 bed = alb * mix(vec3(0.6, 0.52, 0.52), vec3(1.28, 1.12, 0.96), hb.x);
+    if (hb.y > 0.78) bed = mix(bed, vec3(0.62, 0.50, 0.36), 0.55);
+    bed *= mix(0.58, 1.0, smoothstep(0.0, 0.2, bf)) * mix(1.0, 0.86, smoothstep(0.75, 1.0, bf));
+    // water stains running down the steep faces
+    float streak = noise4(vec2(dot(xz, vec2(0.71, 0.71)) * 0.047, a.x * 0.0021)).g;
+    bed *= mix(1.0, 0.7, smoothstep(0.55, 0.7, streak) * smoothstep(0.3, 0.5, slope));
+    alb = mix(alb, bed, rock);
+    // open ground: wind ripples, and slow drifts of lighter and darker country
+    float rip = sin(dot(xz, u_wind.xy) * 2.3 + noise4(xz * 0.013).g * 9.0);
+    alb *= 1.0 + 0.08 * rip * (1.0 - rock) * (1.0 - mask.a) * (1.0 - mask.r);
+    alb *= 0.88 + 0.26 * big.r;
+    alb *= mix(1.0, 0.6, WET);
+  }
+  vec3 lit = (alb * v_irr + extra) * EXPOSURE;
+  o = vec4(mix(lit, v_fog.rgb, v_fog.a) * UNDER, 1.0);
+}`;
 
 export class Terrain {
   constructor(gl, land) {

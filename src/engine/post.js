@@ -74,7 +74,42 @@ uniform vec4 u_grade;   // bloom, rays, saturation, contrast
 uniform vec4 u_tint;    // rgb tint, vignette
 uniform vec2 u_feel;    // hurt (red edges), dead-eye (sepia slow time)
 uniform vec2 u_nearFar;
+uniform vec4 u_cell;    // contour cell width, height in px; strength; unused
 in vec2 v_uv; out vec4 o;
+// 1 / distance: a straight line across the screen for any flat surface, so a kink in it is an edge
+float invDepth(vec2 uv){
+  float z = texture(u_tex3, uv).r;
+  return (u_nearFar.y - z * (u_nearFar.y - u_nearFar.x)) / (u_nearFar.x * u_nearFar.y);
+}
+// Contour: where something stands in front of something much further away, its edge is drawn
+// the way a hand would draw it in a terminal: | - / \ along the outline, one cell thick.
+vec3 contour(){
+  if (u_cell.z < 0.01) return vec3(0.0);
+  vec2 cell = u_cell.xy, id = floor(gl_FragCoord.xy / cell), ctr = (id + 0.5) * cell * u_viewport.zw, st = cell * u_viewport.zw;
+  float w0 = invDepth(ctr);
+  if (w0 < 2.0 / u_nearFar.y) return vec3(0.0); // sky
+  float wl = invDepth(ctr - vec2(st.x, 0.0)), wr = invDepth(ctr + vec2(st.x, 0.0));
+  float wd = invDepth(ctr - vec2(0.0, st.y)), wu = invDepth(ctr + vec2(0.0, st.y));
+  const float T = 0.07;
+  // a neighbour is "behind" when it is further than this surface would be if it simply carried on
+  float bl = step(T, (2.0 * w0 - wr - wl) / w0) * step(wl, wr), br = step(T, (2.0 * w0 - wl - wr) / w0) * step(wr, wl);
+  float bd = step(T, (2.0 * w0 - wu - wd) / w0) * step(wd, wu), bu = step(T, (2.0 * w0 - wd - wu) / w0) * step(wu, wd);
+  float side = max(bl, br), cap = max(bd, bu);
+  if (side + cap < 0.5) return vec3(0.0);
+  float g = ${'|'.charCodeAt(0) - 32}.0;
+  if (side > 0.5 && cap > 0.5) g = (bl * bu + br * bd > 0.5) ? ${'/'.charCodeAt(0) - 32}.0 : ${'\\'.charCodeAt(0) - 32}.0;
+  else if (cap > 0.5) g = bu > 0.5 ? ${'-'.charCodeAt(0) - 32}.0 : ${'_'.charCodeAt(0) - 32}.0;
+  vec2 q = fract(gl_FragCoord.xy / cell);
+  float d = textureLod(u_atlas, vec3(q.x, 1.0 - q.y, g), max(log2(96.0 / cell.y) - 0.35, 0.0)).r;
+  float aa = clamp(96.0 / cell.y / 32.0 * 1.15, 0.02, 0.5);
+  float al = smoothstep(0.5 - aa, 0.5 + aa, d + 0.03);
+  // the line takes the colour of the thing it outlines, lifted so it always reads
+  vec3 base = (texture(u_tex0, ctr).rgb + texture(u_tex0, ctr + st * vec2(0.3, 0.25)).rgb + texture(u_tex0, ctr - st * vec2(0.3, 0.25)).rgb
+             + texture(u_tex0, ctr + st * vec2(-0.3, 0.25)).rgb + texture(u_tex0, ctr + st * vec2(0.3, -0.25)).rgb) * 0.2;
+  float L = max(dot(base, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+  vec3 col = mix(base / L, vec3(1.0), 0.3) * clamp(L * 2.8 + 0.1, 0.17, 1.25);
+  return col * (al * u_cell.z);
+}
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main(){
   vec2 uv = v_uv;
@@ -91,11 +126,15 @@ void main(){
   vec3 c = texture(u_tex0, uv).rgb;
   c.r = texture(u_tex0, uv + dc * r2 * 0.003).r;
   c.b = texture(u_tex0, uv - dc * r2 * 0.003).b;
+  c = max(c, contour());
   c += texture(u_tex1, uv).rgb * u_grade.x + texture(u_tex2, uv).rgb * u_grade.y;
   c = aces(c * 1.05);
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // night: what the moon lights goes blue and quiet; firelight keeps its colour
   c = mix(c, vec3(l) * vec3(0.5, 0.74, 1.3), NIGHT * 0.8 * (1.0 - smoothstep(0.1, 0.42, l + max(c.r - c.b, 0.0) * 1.2)));
+  // split tone: the dark end leans cool, the bright end warm, so shadow is never just black
+  c *= mix(vec3(0.84, 0.95, 1.2), vec3(1.05, 1.0, 0.93), smoothstep(0.02, 0.5, l));
+  c += vec3(0.006, 0.008, 0.018) * (1.0 - smoothstep(0.0, 0.25, l));
   c = mix(vec3(l), c, u_grade.z);
   c = (c - 0.5) * u_grade.w + 0.5;
   c *= u_tint.rgb;
@@ -126,6 +165,8 @@ export class Post {
     this.tint = [1, 1, 1];
     this.enableBloom = true;
     this.enableRays = true;
+    this.contour = 1; // strength of the drawn outline, 0 = off
+    this.cell = 12; // its glyph height in device pixels
   }
 
   resize(w, h) {
@@ -207,7 +248,8 @@ export class Post {
       .f4('u_grade', useBloom ? this.bloom / Math.max(n - 1, 1) * 1.6 : 0, useRays ? this.raysAmount : 0, this.saturation, this.contrast)
       .f4('u_tint', this.tint[0], this.tint[1], this.tint[2], this.vignette)
       .f2('u_feel', this.hurt, this.deadEye)
-      .f2('u_nearFar', near, far);
+      .f2('u_nearFar', near, far)
+      .f4('u_cell', Math.max(4, Math.round(this.cell * 0.667)), Math.max(6, Math.round(this.cell)), this.contour, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthMask(true);
   }

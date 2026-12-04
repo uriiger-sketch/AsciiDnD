@@ -115,6 +115,20 @@ void main(){
     }
   }
 
+  // --- mares' tails: long thin streaks of high cloud that catch the low sun, written in ~ - =
+  if (solid == 0.0 && el > 0.015) {
+    float az0 = atan(rd.z, rd.x);
+    vec2 q = vec2(az0 * 1.7 + u_wind.w * 0.0005, el * 15.0);
+    float ci = noise4(q * vec2(0.33, 0.85)).r * 0.6 + noise4(q * vec2(1.25, 2.6) + 0.4).g * 0.4;
+    float a = smoothstep(0.55, 0.76, ci) * smoothstep(0.015, 0.09, el) * (1.0 - smoothstep(0.3, 0.62, el)) * (1.0 - 0.6 * u_misc.z);
+    if (a > 0.01) {
+      vec3 cc = mix(u_cloudDark, u_cloudLit, 0.8) + u_glowCol * (0.3 + 1.3 * pow(sd, 3.0)) * (0.35 + 0.65 * hz);
+      col = mix(col, cc, a * 0.8);
+      addCol *= 1.0 - a;
+      if (a > 0.3 && ramp == R_SKY) fixedG = hsh.x < 0.5 ? 94.0 : hsh.x < 0.82 ? 13.0 : 29.0;
+    }
+  }
+
   // --- ranges beyond the edge of the map, and the haze below the horizon
   float az = atan(rd.z, rd.x);
   float ridge = 0.003 + 0.03 * noise4(vec2(az * 0.52, 0.37)).r * noise4(vec2(az * 0.17, 0.11)).b * 1.8
@@ -134,7 +148,7 @@ void main(){
   col += addCol;
   under *= (baseL + 0.002) / (luma(col) + 0.002);   // stars light the ink, not the cell behind it
   float L = luma(col);
-  float lev = pow(clamp(L, 0.0, 1.0), u_world.w) * 15.0 * (solid > 0.0 || ramp == R_CLOUD ? 1.0 : 0.6);
+  float lev = pow(clamp(L, 0.0, 1.0), u_world.w) * 15.0 * (solid > 0.0 || ramp == R_CLOUD ? 1.0 : 0.72);
   // a slow breathing in the grain of the sky
   lev += (noise4(cell / 96.0 + vec2(TIME * 0.003, TIME * 0.0017)).a - 0.5) * 2.6 + (hsh.z - 0.5) * 0.9;
   lev = clamp(lev, 0.0, 15.0);

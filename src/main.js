@@ -130,6 +130,8 @@ async function start() {
   const cam = engine.cam, atmo = engine.atmo;
   if (params.has('time')) atmo.hour = num('time', atmo.hour);
   if (params.has('weather')) atmo.setWeather(params.get('weather'), true);
+  if (params.has('under')) engine.underglow = num('under', engine.underglow);
+  if (params.has('contour')) engine.post.contour = num('contour', 1);
   for (const k of ['yaw', 'pitch', 'dist']) if (params.has(k)) cam[k] = num(k, cam[k]);
   if (params.has('tx')) cam.target = [num('tx', 0), 0, num('tz', 0)];
   $('boot').hidden = true;
