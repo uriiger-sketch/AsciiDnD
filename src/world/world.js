@@ -30,9 +30,9 @@ export const PLACES = {
 };
 
 export function buildWorld(gl, land, step = () => {}) {
-  const cards = new GlyphBuffer(1 << 17), ink = new GlyphBuffer(1 << 17), text = new GlyphBuffer(1 << 16);
+  const cards = new GlyphBuffer(1 << 17), ink = new GlyphBuffer(1 << 17), text = new GlyphBuffer(1 << 16), coarse = new GlyphBuffer(1 << 15);
   const mesh = new ProxyMesh(gl);
-  const B = new Builder(ink, cards, mesh, land, text);
+  const B = new Builder(ink, cards, mesh, land, text, coarse);
   const lights = [], fires = [];
   const r = rng(20261122);
   const H = (x, z) => land.heightAt(x, z);
@@ -46,14 +46,21 @@ export function buildWorld(gl, land, step = () => {}) {
   step('raising the town');
   buildTown(B, land);
   B.church(BOOTHILL.x, BOOTHILL.z, -0.75);
-  B.building({ x: PLACES.depot[0], z: PLACES.depot[1], yaw: 0, w: 19, d: 8, h: 4.6, wall: srgb(0xa5553a), sign: 'SUNDOWN', falseFront: false, pitch: 0.42, seed: 77, roof: srgb(0x4a3a32), signSize: 1.2 });
+  B.building({ x: PLACES.depot[0], z: PLACES.depot[1], yaw: 0, w: 19, d: 8, h: 4.6, wall: srgb(0xa5553a), sign: 'SUNDOWN', falseFront: false, pitch: 0.42, seed: 77,
+    roof: srgb(0x6a5448), signSize: 1.2, skin: 'batten', trim: srgb(0xe8dcc0), board: 0x1e1a16, signEdge: 0xc8b088, ends: '<', curtain: 0xc8a870 });
   const barrel = P.barrel(), crate = P.crate();
   for (const [x, z] of [[-50, -8.4], [-51.2, -8.6], [-38, -8.3], [-60, -8.5], [-68.5, -8.4], [-67.4, -8.7], [14, -8.5], [-17, 8.5], [-25.5, 8.4], [33, 8.6], [-90, 8.5]]) {
     place(r() < 0.6 ? barrel : crate, x, z, r() * TAU, 0.9 + r() * 0.2);
   }
-  // hitching rails
+  // hitching rails, each with a trough beside it
+  const trough = P.trough(), bench = P.bench();
   for (const [x, z] of [[-44, -6.6], [-23, -6.6], [-64, -6.6], [-20, 6.6], [30, 6.6], [11, -6.6]]) {
     P.fence(ink, cards, [[x - 2.4, z], [x + 2.4, z]], land, P.COL.woodDark);
+    place(trough, x + 4.1, z + Math.sign(z) * 0.3, 0);
+  }
+  // benches against the fronts, on the boardwalk
+  for (const [x, z] of [[-70, -10.45], [-28, -10.45], [-48.5, -10.45], [14.5, -10.45], [-61.5, 10.45], [-15, 10.45], [34.5, 10.45], [-1, 10.45]]) {
+    cards.append(bench, x, H(x, z) + 0.28, z, z < 0 ? 0 : Math.PI, 1, null);
   }
   // corral behind the livery
   P.fence(ink, cards, [[-112, -34], [-88, -34], [-88, -56], [-112, -56], [-112, -34]], land, P.COL.wood);
@@ -194,6 +201,16 @@ export function buildWorld(gl, land, step = () => {}) {
   statics.add('card', cards, 11);
   statics.add('ink', ink, 13);
   statics.add('text', text, 17);
+  // The larger sizes of typeset walls repeat the fine type, which already casts each building's
+  // shadow. They are drawn but kept out of the shadow map: their wide splats made every wall
+  // and roof shade itself.
+  const far = new StaticBatch(gl, 128);
+  far.add('text', coarse, 19);
+  const layer = {
+    opaque: (e) => statics.opaque(e),
+    ink: (e) => { statics.ink(e); far.ink(e); },
+    occluders: (e) => statics.occluders(e),
+  };
   mesh.upload();
-  return { statics, mesh, lights, fires, signs: B.signs, rects: B.rects, counts: { cards: cards.count, ink: ink.count + text.count } };
+  return { statics: layer, mesh, lights, fires, signs: B.signs, rects: B.rects, counts: { cards: cards.count, ink: ink.count + text.count + coarse.count } };
 }

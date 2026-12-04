@@ -37,6 +37,12 @@ export const RAMP_CHARS = {
   CACTUS: ':;!|lI1[]#',
   SHINGLE: '_-=^nmM',
   GLASS: ' .:=+#',
+  // the town's materials, drawn in strokes that run the way the material does
+  TOWN_LAP: ' -=', // lap siding, planks, hoops: horizontal rules, doubled where the light is
+  TOWN_GRAIN: ' :!|', // battens, posts, staves, tin seams, planks: vertical grain at every light
+  TOWN_COURSE: ' ^', // shingle courses: a row of scales
+  TOWN_PLASTER: " .',:;", // adobe and whitewash: soft stipple
+  TOWN_STONE: ' .oO', // fieldstone and cobbles: rounded, bigger in the light
 };
 export const RAMP = {};
 Object.keys(RAMP_CHARS).forEach((k, i) => (RAMP[k] = i));
