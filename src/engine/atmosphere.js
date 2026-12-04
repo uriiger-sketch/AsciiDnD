@@ -113,9 +113,12 @@ export class Atmosphere {
     e.sunDisc = v3.scale(v3.lerp([1.0, 0.3, 0.06], [1.0, 0.93, 0.78], smoothstep(0.0, 0.4, s)), lerp(5.5, 11, smoothstep(0, 0.4, s)) * (1 - dim * 0.7));
     e.glow = v3.scale(grad(SUN_COL, s), (0.3 + 0.9 * smoothstep(-0.12, 0.1, s)) * (1 - dim * 0.8) * e.sunVis);
     e.sunRad = lerp(0.07, 0.04, smoothstep(0.0, 0.35, s));
-    const lit = v3.add(v3.scale(keyCol, keyInt * 0.95), v3.scale(ambSky, 1.6));
-    e.cloudLit = v3.scale(lit, 1 - dim * 0.45);
-    e.cloudDark = v3.scale(v3.add(v3.scale(ambSky, 0.9), v3.scale(hor, 0.12)), 1 - dim * 0.6);
+    const lit = v3.add(v3.scale(keyCol, keyInt * 1.1), v3.scale(ambSky, 1.05));
+    // clouds: lit tops take the key light; bases the sky's own light and a little of the
+    // horizon's colour. A storm deck goes heavy and slate-blue, darkest underneath.
+    const slate = [0.15, 0.17, 0.23];
+    e.cloudLit = v3.lerp(v3.scale(lit, 1 - dim * 0.75), slate, Math.min(1, dim * 1.05));
+    e.cloudDark = v3.lerp(v3.scale(v3.add(v3.scale(ambSky, 0.85), v3.scale(hor, 0.16)), 1 - dim * 0.8), v3.scale(slate, 0.3), Math.min(1, dim * 0.9));
     e.heat = w.heat * smoothstep(0.3, 0.75, s);
     e.cloud = w.cloud; e.rain = w.rain; e.wind = w.wind; e.dust = w.dust; e.wet = w.wet;
     e.lightning = w.lightning;

@@ -37,6 +37,7 @@ export const RAMP_CHARS = {
   CACTUS: ':;!|lI1[]#',
   SHINGLE: '_-=^nmM',
   GLASS: ' .:=+#',
+  SKY_MOON: ' .:;=+*#@',
 };
 export const RAMP = {};
 Object.keys(RAMP_CHARS).forEach((k, i) => (RAMP[k] = i));
