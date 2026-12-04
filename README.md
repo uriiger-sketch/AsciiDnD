@@ -103,7 +103,16 @@ carries a container set-up for Railway:
    are written into the world every frame by the same shaders as everything else.
 9. **The sky is a terminal**: a grid of cells with a sun of `@#O`, a phased moon, stars, clouds.
 10. Order-independent ink (`MAX` blend), HDR bloom, light shafts, heat shimmer, filmic grade.
-11. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
+11. **The paper is painted.** Under the ink lies the land's own colour, lit and at a quarter
+    strength, worked out per pixel: sandstone beds with a groove under each, water stains down
+    the cliffs, wind ripples, the sky lying on the water.
+12. **Outlines are drawn, not shaded.** Where something stands in front of something much further
+    away, its edge is set in `| - / \ _` on the screen's own character grid, in the colour of the
+    thing it outlines.
+13. **The air is written.** Mist lies across the low country in strata of `~ - =`, anchored in the
+    world, drifting with the wind; fire licks in `( ) ^`, smoke curls in `( ) ~`, rain rings lie
+    flat on the ground.
+14. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
     their own glyphs, short-lived lights for muzzle flashes and blasts, tracers, shock rings,
     camera shake, a slow-motion sepia beat on the last kill of a fight.
 
