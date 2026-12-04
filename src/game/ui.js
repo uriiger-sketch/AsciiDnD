@@ -395,7 +395,7 @@ export class UI {
     h('HANDS');
     p('Touch: the left thumb moves you; pushing it sideways also turns the view, so you steer as you go. Or tap the ground and you walk there, round any building in the way. Tap [ GO ] on the objective to be taken to it. Drag the picture to look.');
     p('Tap one of them to choose your target. FIRE shoots whoever is marked [ ].');
-    p('Keys: WASD or the arrows move and steer, mouse aims and fires, right-drag looks, SPACE roll, R load, Q swap, H heal, G dynamite, E act, T go to the objective.');
+    p('Keys: WASD or the arrows move and steer, mouse aims and fires, right-drag looks, SPACE roll, R load, Q swap, H heal, G dynamite, 1-6 choose a weapon or use a thing, E act, T go to the objective. Touch: tap a slot in the bar.');
     p('A red line, a ring or a lane on the ground is a promise. Be somewhere else when it is kept.');
     const row = el('div', 'rowb');
     const btn = (label, run) => { const b = el('button', '', label); b.addEventListener('click', () => run(b)); row.appendChild(b); };
