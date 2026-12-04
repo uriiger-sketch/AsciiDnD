@@ -73,8 +73,14 @@ npm run shot -- shots/out.png "shot=main&ui=0" 1280 720 3     # an engine still
 
 ## Deploy
 
-The game is one static file, so anything that serves `index.html` will do. The repository also
-carries a container set-up for Railway:
+The game is one static file, so anything that serves `index.html` will do.
+
+**GitHub Pages.** `.github/workflows/pages.yml` rebuilds the page from source on every push and
+publishes it at https://uriiger-sketch.github.io/AsciiDnD/ . It needs one setting, once:
+Settings > Pages > Build and deployment > Source: **GitHub Actions**. After that, every push
+deploys (or run the workflow by hand from the Actions tab).
+
+**Railway.** The repository also carries a container set-up for Railway:
 
 - `Dockerfile` builds the page from source and serves it with `scripts/serve.mjs`
   (no dependencies; brotli and gzip, ETag, a strict Content-Security-Policy, `/healthz`).
