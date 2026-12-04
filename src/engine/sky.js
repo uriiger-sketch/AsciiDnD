@@ -200,11 +200,11 @@ void main(){
       float along = clamp(dot(tr, mt) / (0.35 * prog + 1e-4), 0.0, 1.0);
       vec3 pt = normalize(m0 + mt * (0.35 * prog * along));
       float dd = length(rd - pt) / (u_cs.y / FOCAL);
-      if (dd < 0.55 && dot(rd, pt) > 0.0) {
+      if (dd < 0.36 && dot(rd, pt) > 0.0) {
         float b = along * along * (1.0 - smoothstep(0.7, 1.0, prog)) * starV;
         vec2 sv = vec2(dot(mt, u_camRight.xyz), dot(mt, u_camUp.xyz));
         starAdd = vec3(0.9, 0.95, 1.0) * (0.25 + 2.2 * b);
-        starG = along > 0.93 ? GSTAR : dirGlyph(atan(sv.y, sv.x));
+        starG = along > 0.96 ? GSTAR : dirGlyph(atan(sv.y, sv.x));
       }
     }
   }
