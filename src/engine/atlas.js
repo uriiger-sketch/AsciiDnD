@@ -63,6 +63,12 @@ export const RAMP_CHARS = {
   TOWN_COURSE: ' ^', // shingle courses: a row of scales
   TOWN_PLASTER: " .',:;", // adobe and whitewash: soft stipple
   TOWN_STONE: ' .oO', // fieldstone and cobbles: rounded, bigger in the light
+  // metals, each with its own small palette (darkest to brightest, re-sorted by coverage anyway)
+  METAL_IRON: ' .:%#', // cast and wrought iron: stove, anvil, hoops, tin roofs gone dark
+  METAL_STEEL: ' .%@', // blued gun steel: barrels, cylinders, knife blades
+  METAL_BRASS: ' ,o&', // brass and bronze: Winchester receivers, cartridges, the mission bell
+  METAL_SILVER: ' .s$', // silver: the sheriff's star, conchos, spurs
+  METAL_GOLD: ' .o8', // gold: coins, a watch, Crowe's teeth
 };
 export const RAMP = {};
 Object.keys(RAMP_CHARS).forEach((k, i) => (RAMP[k] = i));
