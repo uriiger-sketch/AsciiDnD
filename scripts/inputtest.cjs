@@ -86,6 +86,13 @@ const st = (page) => page.evaluate(() => { const g = window.__game, p = g.p; ret
     for (let i = 0; i < 14 && (await st(page)).busy; i++) { await tap('dlgText'); await page.waitForTimeout(120); }
     const s2 = await page.evaluate(() => window.__game.S.stage);
     check(s2 === 1, 'tapping through it advances the story (stage ' + s2 + ')');
+    // the hotbar: a tap on a numbered slot takes that weapon up
+    await page.evaluate(() => window.__game.give('rusty'));
+    await tap('s1');
+    const ws1 = await page.evaluate(() => window.__game.S.weapon);
+    await tap('s2');
+    const ws2 = await page.evaluate(() => window.__game.S.weapon);
+    check(ws1 === 'knife' && ws2 === 'rusty', `tapping a slot takes up its weapon (${ws1}, ${ws2})`);
     await tap('gmenu'); await page.waitForTimeout(150);
     check((await st(page)).journal && (await st(page)).paused, 'the ledger opens and pauses');
     await tap('!RESUME'); await page.waitForTimeout(150);
@@ -127,6 +134,12 @@ const st = (page) => page.evaluate(() => { const g = window.__game, p = g.p; ret
     const d0 = (await st(page)).dist;
     await page.mouse.wheel(0, 300);
     check((await st(page)).dist > d0, 'the wheel zooms');
+    await page.evaluate(() => window.__game.give('rusty'));
+    await page.keyboard.press('1');
+    const wk1 = await page.evaluate(() => window.__game.S.weapon);
+    await page.keyboard.press('2');
+    const wk2 = await page.evaluate(() => window.__game.S.weapon);
+    check(wk1 === 'knife' && wk2 === 'rusty', `number keys choose the weapon (${wk1}, ${wk2})`);
     await page.evaluate(() => { const g = window.__game, n = g.npcs.ezra; g.teleport(n.x + 1.5, n.z + 1.5); });
     await frames(page, 2);
     await page.keyboard.press('e');

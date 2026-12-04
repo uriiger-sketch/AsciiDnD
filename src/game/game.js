@@ -2,7 +2,7 @@
 // and the glue between the fight simulation, the story and the screen.
 
 import { Template } from '../engine/batch.js';
-import { KIND } from '../engine/particles.js';
+import { KIND, TRAIL } from '../engine/particles.js';
 import { m4, clamp, lerp, TAU } from '../engine/math.js';
 import { person, posePerson } from '../world/people.js';
 import { horseAndRider, poseHorse } from '../world/actors.js';
@@ -282,6 +282,11 @@ export class Game {
     if (!dx && !dz) { dx = -Math.cos(p.yaw); dz = Math.sin(p.yaw); }
     p.rollDir = [dx, dz]; p.rollT = 0.44; p.inv = 0.36; p.rollCd = this.S.perks.feet ? 0.5 : 0.95;
     this.sfx('swish');
+    // the roll draws itself on the air behind you, and on the ground
+    const T = this.particles.trails;
+    if (p.rollTr) p.rollTr.forEach((r) => T.end(r));
+    p.rollTr = [T.start(TRAIL.blur), T.start(TRAIL.dust, { scale: 0.8 })];
+    T.push(p.rollTr[0], p.x, p.y + 0.62, p.z); T.push(p.rollTr[1], p.x, p.y + 0.12, p.z);
     for (let i = 0; i < 8; i++) this.particles.emit(KIND.dust, p.x, p.y + 0.2, p.z, (Math.random() - 0.5) * 3, 0.5 + Math.random(), (Math.random() - 0.5) * 3, 0.8, 0.9);
   }
   reload() {
@@ -516,7 +521,8 @@ export class Game {
       const ya = Math.atan2(bz, bx) + (Math.random() + Math.random() - 1) * spread, pt = Math.asin(by / bl) + (Math.random() + Math.random() - 1) * spread * 0.5;
       const d = [Math.cos(ya) * Math.cos(pt), Math.sin(pt), Math.sin(ya) * Math.cos(pt)];
       const h = C.rayHit(o, d, w.range, 0), end = Math.min(h.t, 70);
-      for (let s = 1.5; s < end; s += 1.3) this.particles.emit(KIND.tracer, o[0] + d[0] * s, o[1] + d[1] * s, o[2] + d[2] * s, 0, 0, 0, 0.05 + s * 0.0022, w.pellets ? 0.7 : 1);
+      // the shot is drawn out from the muzzle and cools from the muzzle end
+      this.particles.trails.line(TRAIL.shot, o[0] + d[0] * 0.9, o[1] + d[1] * 0.9, o[2] + d[2] * 0.9, o[0] + d[0] * end, o[1] + d[1] * end, o[2] + d[2] * end, end / 260, { scale: w.pellets ? 0.75 : w.dmg > 4 ? 1.15 : 1 });
       const ex = o[0] + d[0] * h.t, ey = o[1] + d[1] * h.t, ez = o[2] + d[2] * h.t;
       if (h.a) {
         hitAny = true;
@@ -528,6 +534,7 @@ export class Game {
     }
     if (hitAny) S.stats.hits++;
     for (let i = 0; i < 6; i++) this.particles.emit(KIND.muzzle, o[0], o[1], o[2], (bx / bl) * (4 + i * 4), 0.6, (bz / bl) * (4 + i * 4), 0.06 + i * 0.014, w.pellets ? 1.3 : 0.9);
+    this.particles.trails.burst(TRAIL.spoke, o[0], o[1], o[2], w.pellets ? 9 : 7, w.pellets ? 1.3 : 0.85);
     this.flash(o[0], o[1], o[2], w.pellets ? 24 : 17, [4, 2.6, 1.1], 0.08);
     this.particles.emit(KIND.smoke, o[0] + (bx / bl) * 0.5, o[1], o[2] + (bz / bl) * 0.5, (bx / bl) * 1.5, 0.6, (bz / bl) * 1.5, 1.6 + Math.random(), w.pellets ? 0.8 : 0.45);
     p.recoil = 1;
@@ -543,7 +550,39 @@ export class Game {
     const t = this.target;
     if (t && Math.hypot(t.x - p.x, t.z - p.z) < 6) p.yaw = Math.atan2(-(t.z - p.z), t.x - p.x);
     this.sfx('swish');
+    // forehand, backhand: each blow is drawn across the air in front of you
+    p.slashSide = (p.slashN = (p.slashN || 0) + 1) & 1 ? 1 : -1;
+    this.swing(p, p.yaw, S.knife ? 'blade' : 'fist', p.slashSide, 0.05);
     return true;
+  }
+  // The path a blow sweeps: a crescent in front of whoever strikes, high on the hand's side and
+  // low on the other (side 1 forehand, -1 backhand). f(u) for u in 0..1.
+  // It runs across the front of the body and bulges out at the middle, so from behind it reads as
+  // a diagonal stroke and from the side as a hook.
+  swingPath(a, yaw, kind, side) {
+    const blade = kind !== 'fist', R = blade ? 1.55 : 1.0, sweep = blade ? 1.25 : 0.8, y0 = a.y + (blade ? 1.25 : 1.32), drop = blade ? 0.72 : 0.22;
+    return (u) => {
+      const ang = yaw + side * sweep * Math.cos(u * Math.PI), r = R * (0.5 + 0.5 * Math.sin(u * Math.PI));
+      return [a.x + Math.cos(ang) * r, y0 + side * drop * Math.cos(u * Math.PI), a.z - Math.sin(ang) * r];
+    };
+  }
+  swing(a, yaw, kind, side, delay = 0) {
+    const blade = kind !== 'fist';
+    this.particles.trails.arc(TRAIL[kind], this.swingPath(a, yaw, kind, side), blade ? 0.12 : 0.07, 20, { delay, ease: (u) => u * u * (3 - 2 * u) });
+  }
+  // select by number: weapons are chosen, things are used
+  slot(i) {
+    const S = this.S, p = this.p;
+    if (p.dead || this.busy || !S) return;
+    const k = UI.SLOTS[i];
+    if (!k) return;
+    if (k === 'bandage') return this.heal();
+    if (k === 'dynamite') return this.throwDyn();
+    const w = k === 'blade' ? (S.knife ? 'knife' : 'fists') : k === 'side' ? (S.guns.includes('colt') ? 'colt' : S.guns.includes('rusty') ? 'rusty' : null) : S.guns.includes(k) ? k : null;
+    if (!w || w === S.weapon) return;
+    S.weapon = w;
+    p.reloadT = 0;
+    this.sfx('cock');
   }
 
   // ------------------------------------------------------------------ solid things
@@ -672,7 +711,10 @@ export class Game {
         p.struck = true;
         for (const a of C.foes()) {
           const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz);
-          if (d < 2.5 * (a.k.mounted ? 1.3 : 1) && Math.abs(angDiff(Math.atan2(-dz, dx), p.yaw)) < 1.25) { C.damage(a, (S.knife ? 3 + (S.perks.close ? 2 : 0) : 1) * (a.alert ? 1 : 2), { how: 'knife', by: 'p', d }); this.sfx('stab'); this.shake(0.2); }
+          if (d < 2.5 * (a.k.mounted ? 1.3 : 1) && Math.abs(angDiff(Math.atan2(-dz, dx), p.yaw)) < 1.25) {
+            C.damage(a, (S.knife ? 3 + (S.perks.close ? 2 : 0) : 1) * (a.alert ? 1 : 2), { how: 'knife', by: 'p', d }); this.sfx('stab'); this.shake(0.2);
+            this.particles.trails.burst(TRAIL.impact, a.x - dx * 0.25, a.y + (a.k.h || 1.7) * 0.6, a.z - dz * 0.25, S.knife ? 7 : 5, S.knife ? 0.9 : 0.6, { inner: 0.3, dur: 0.05 });
+          }
         }
       }
     }
@@ -702,6 +744,11 @@ export class Game {
       p.x = nx; p.z = nz;
     } else { p.vx = 0; p.vz = 0; }
     p.y = land.heightAt(p.x, p.z);
+    if (p.rollTr) {
+      const T = this.particles.trails;
+      if (p.rollT > 0) { T.push(p.rollTr[0], p.x, p.y + 0.62, p.z); T.push(p.rollTr[1], p.x, p.y + 0.12, p.z); }
+      else { p.rollTr.forEach((r) => T.end(r)); p.rollTr = null; }
+    }
     this.disturber.x = p.x; this.disturber.z = p.z; this.disturber.radius = p.mounted ? 3.2 : 1.6;
     // trigger
     // a tap is remembered for a moment, so one made mid-roll or mid-recoil still counts
@@ -731,7 +778,9 @@ export class Game {
     const gesture = p.dead ? null : p.healT > 0 || p.reloadT > 0 ? 'reload' : p.slashT > 0 || p.throwT > 0 ? 'slash' : armed && (this.in.fire || p.fireCd > 0 || (this.target && this.combat.hot)) ? (S.weapon === 'rifle' || S.weapon === 'shotgun' ? 'long' : 'aim') : null;
     posePerson(this.ent.bones, { phase: p.phase, gait: p.gait, time, seed: 0, gesture, act: p.slashT > 0 ? 1 - p.slashT / 0.32 : p.throwT > 0 ? 1 - p.throwT / 0.4 : 0, recoil: p.recoil, flinch: p.flinch, tuck: p.rollT > 0 ? 1 : 0 });
     const m = this.ent.model;
-    m4.rotation(m, 0, 1, 0, p.rollT > 0 ? Math.atan2(-p.rollDir[1], p.rollDir[0]) : p.yaw);
+    // a blow turns the body with it, so the arm sweeps the arc the blade draws
+    const sa = p.slashT > 0 ? 1 - p.slashT / 0.32 : 0, se = Math.min(1, Math.max(0, (sa - 0.12) / 0.5)), twist = sa > 0 ? (p.slashSide || 1) * 0.5 * (1 - 2 * se * se * (3 - 2 * se)) * Math.sin(Math.min(1, sa * 1.6) * Math.PI * 0.5) : 0;
+    m4.rotation(m, 0, 1, 0, p.rollT > 0 ? Math.atan2(-p.rollDir[1], p.rollDir[0]) : p.yaw + twist);
     if (p.rollT > 0) { m4.rotationAbout(_r, [0, 0.75, 0], 0, 0, 1, -(1 - p.rollT / 0.44) * TAU); m4.mul(m, m, _r); }
     if (p.dead) { m4.rotation(_r, 0, 0, 1, -Math.min(1, p.deadT / 0.5) * 1.5); m4.mul(m, m, _r); }
     m[12] = p.x; m[13] = p.y + (p.dead ? 0.06 : 0); m[14] = p.z;

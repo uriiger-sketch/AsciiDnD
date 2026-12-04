@@ -379,7 +379,7 @@ void main(){
   if (e <= 0.0) { gl_Position = CULL; return; }
 
   vec3 r3 = hash3(ivec3(int(r.x * 65536.0), int(r2.y * 65536.0), lvl + 5));
-  float tall = mix(0.34, 0.98, r2.x * r2.x) * (0.85 + 0.85 * moist) * mix(1.0, 0.7 + 0.5 * tuft, clumpK) + reed * 1.0;
+  float tall = mix(0.36, 1.06, r2.x * r2.x) * (0.85 + 0.85 * moist) * mix(1.0, 0.7 + 0.5 * tuft, clumpK) + reed * 1.0;
   float hW = max(tall, u_lod.z * sS * 1.25) * e;
 
   // lean with the wind and away from the tussock's heart; anything moving shoves it aside
@@ -391,12 +391,14 @@ void main(){
     vec2 dv = xz - ds.xy; float dl = length(dv);
     if (dl < ds.z) lean += dv / max(dl, 0.05) * ((1.0 - dl / ds.z) * ds.w);
   }
-  vec3 dirW = normalize(vec3(lean.x + (r.x - 0.5) * 0.5, 1.0, lean.y + (r.y - 0.5) * 0.5));
+  vec3 dirW = normalize(vec3(lean.x + (r.x - 0.5) * 0.75, 1.0, lean.y + (r.y - 0.5) * 0.75));
 
   vec3 straw = vec3(0.56, 0.40, 0.13), green = vec3(0.17, 0.30, 0.07), sage = vec3(0.30, 0.37, 0.25);
   vec3 alb = mix(straw, green, clamp(moist * 1.2 - 0.1 + (r2.z - 0.5) * 0.3, 0.0, 1.0));
   alb = mix(alb, sage, step(0.7, noise4(xz * 0.019 + 0.6).g) * 0.8 * (1.0 - moist));
   alb = mix(alb, T.alb, 0.2) * (0.7 + 0.6 * r3.x);
+  // by moonlight the meadow goes the one cool green of a night field
+  alb = mix(alb, vec3(0.13, 0.33, 0.12) * (0.75 + 0.5 * r3.x), NIGHT * 0.75);
   // straight blades, leaning ones, and a few that bow over
   float glyph = r3.y < 0.58 ? ${G('|')}.0 : r3.y < 0.69 ? ${G('/')}.0 : r3.y < 0.8 ? ${G('\\')}.0
               : s > 0.5 ? ${G('|')}.0 : r3.y < 0.9 ? ${G('(')}.0 : ${G(')')}.0; // far off, a bow reads as a bracket
@@ -464,12 +466,15 @@ const STROKE_FS = HEADER + GLYPH_FS + `
 flat in vec3 v_ink; flat in vec2 v_shade;
 out vec4 o;
 void main(){
+  float along = v_uv.y; // 1 at the root, 0 at the tip
+  // blades taper: the stroke is drawn thinner toward its tip (flowers keep their shape)
+  vec2 uv = v_uv;
+  if (v_shade.x > 0.5) uv.x = 0.5 + (uv.x - 0.5) / mix(0.45, 1.0, smoothstep(0.0, 0.85, along));
+  float d = textureLod(u_atlas, vec3(uv, v_gl.x), v_fx.y).r;
   // a seed head: the stroke swells into a spindle just below its tip
-  float d = textureLod(u_atlas, vec3(v_uv, v_gl.x), v_fx.y).r;
   float swell = v_shade.y * smoothstep(0.42, 0.14, v_uv.y) * smoothstep(0.0, 0.1, v_uv.y);
   float a = smoothstep(0.5 - v_fx.x, 0.5 + v_fx.x, d + v_gl.w + swell * 0.13);
   if (a < 0.004) discard;
-  float along = v_uv.y; // 1 at the root, 0 at the tip
   o = vec4(v_ink * (a * mix(1.0, mix(1.18, 0.42, along * along), v_shade.x) * (1.0 + 0.25 * swell)), a);
 }`;
 
