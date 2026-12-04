@@ -38,6 +38,15 @@ export const RAMP_CHARS = {
   SHINGLE: '_-=^nmM',
   GLASS: ' .:=+#',
   SKY_MOON: ' .:;=+*#@',
+  // Figures. A "grain" family is five ramps in a fixed order: strokes lying across the screen,
+  // rising, upright, falling, and one for grain seen end-on. A glyph on a figure picks the ramp
+  // its cloth, hide or hair runs along on screen, so trousers fall in | and a mane in / \.
+  FIG_CH: ' .-=', FIG_CD: ' .,/', FIG_CV: " .':!|", FIG_CB: ' .`\\', FIG_CE: ' .:;=',
+  FIG_HH: ' .-~=', FIG_HD: ' .,/', FIG_HV: " .':|", FIG_HB: ' .`\\', FIG_HE: ' .:o%',
+  FIG_FH: " .'\"", FIG_FD: " .,'/", FIG_FV: " .'!\"", FIG_FB: " .`'\\", FIG_FE: ' .:"%',
+  FIG_SKIN: ' .,:;o',
+  FIG_LEATHER: ' .:=%#',
+  FIG_FELT: ' .-=#',
 };
 export const RAMP = {};
 Object.keys(RAMP_CHARS).forEach((k, i) => (RAMP[k] = i));

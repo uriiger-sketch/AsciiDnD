@@ -13,7 +13,7 @@ const _r = m4.create();
 // tpl: which sculpt; ai: which brain. Speeds in metres a second.
 export const ENEMY = {
   coyote: { name: 'coyote', tpl: 'coyote', ai: 'beast', hp: 5, speed: 8.4, sight: 46, scale: 0.42, bite: [1, 2], h: 0.7, flee: 0.5 },
-  alpha: { name: 'pack leader', tpl: 'coyote', ai: 'beast', hp: 14, speed: 8.9, sight: 55, scale: 0.56, bite: [2, 3], h: 0.9, tone: [0.3, 0.12, -0.25] },
+  alpha: { name: 'pack leader', tpl: 'coyote', ai: 'beast', hp: 14, speed: 8.9, sight: 55, scale: 0.56, bite: [2, 3], h: 0.9, tone: [0.25, 0.0, -0.2] },
   thug: { name: 'knife man', tpl: 'thug', ai: 'melee', hp: 8, speed: 5.4, sight: 55, drop: { money: [0, 3] } },
   gunman: { name: 'gunman', tpl: 'gunman', ai: 'gun', hp: 9, speed: 4.2, sight: 62, drop: { money: [1, 5], b: [3, 6] } },
   rifle: { name: 'rifleman', tpl: 'rifle', ai: 'rifle', hp: 8, speed: 3.4, sight: 95, drop: { money: [2, 6], b: [4, 6] } },
