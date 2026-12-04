@@ -267,7 +267,7 @@ void main(){
     gl_Position = u_viewProj * vec4(p + u_camRight.xyz * (cq.x * hW * ASPECT * 1.6) + u_camUp.xyz * (cq.y * hW * flat_), 1.0);
     v_uv = vec2(cq.x + 0.5, 0.5 - cq.y);
     v_fx = glyphFx(hW * flat_ * FOCAL / max(gl_Position.w, 0.01));
-    v_gl = vec4(f < 0.18 ? ${G("'")}.0 : f < 0.5 ? ${G('o')}.0 : ${G('O')}.0, 0.0, 0.0, -0.03 - f * 0.06);
+    v_gl = vec4(f < 0.18 ? ${G("'")}.0 : f < 0.45 ? ${G('.')}.0 : ${G('o')}.0, 0.0, 0.0, -0.05 - f * 0.08);
     vec3 amb = (u_ambSky.rgb * 1.8 + u_sunColor.rgb * u_sunDir.w * 0.5) * EXPOSURE + pointLights(p) * EXPOSURE;
     v_ink = vec3(0.6, 0.7, 0.85) * amb * (1.0 - f) * 0.7;
   } else if (u_mode == 2) {

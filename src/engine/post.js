@@ -139,7 +139,7 @@ void main(){
   // night: what the moon lights goes blue and quiet; firelight keeps its colour
   c = mix(c, vec3(l) * vec3(0.5, 0.74, 1.3), NIGHT * 0.8 * (1.0 - smoothstep(0.1, 0.42, l + max(c.r - c.b, 0.0) * 1.2)));
   // split tone: the dark end leans cool, the bright end warm, so shadow is never just black
-  c *= mix(vec3(0.84, 0.95, 1.2), vec3(1.05, 1.0, 0.93), smoothstep(0.02, 0.5, l));
+  c *= mix(vec3(0.9, 0.9, 1.12), vec3(1.05, 1.0, 0.93), smoothstep(0.02, 0.5, l));
   c += vec3(0.006, 0.008, 0.018) * (1.0 - smoothstep(0.0, 0.25, l));
   c = mix(vec3(l), c, u_grade.z);
   c = (c - 0.5) * u_grade.w + 0.5;

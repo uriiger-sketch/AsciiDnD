@@ -140,7 +140,9 @@ void main(){
   }
   float hW = a_size * sc * u_lodP.y * fade;
 #ifdef OCCLUDER
-  // top-down height splat into the local shadow window
+  // top-down height splat into the local shadow window. Only the finest typeset size casts:
+  // the coarse sizes stand proud of the wall and would shade the wall they are set on.
+  if (a_aux.x * 255.0 > 1.5) { gl_Position = CULL; return; }
   vec2 c = vec2(float(gl_VertexID & 1) - 0.5, float(gl_VertexID >> 1) - 0.5);
   vec2 uv = (P.xz + c * hW * 0.8 - u_shadowWin.xy) * u_shadowWin.w;
   gl_Position = vec4(uv * 2.0 - 1.0, 1.0 - 2.0 * clamp((P.y + 60.0) / 700.0, 0.0, 1.0), 1.0);
