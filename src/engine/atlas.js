@@ -69,6 +69,9 @@ export const RAMP_CHARS = {
   METAL_BRASS: ' ,o&', // brass and bronze: Winchester receivers, cartridges, the mission bell
   METAL_SILVER: ' .s$', // silver: the sheriff's star, conchos, spurs
   METAL_GOLD: ' .o8', // gold: coins, a watch, Crowe's teeth
+  // weapons up close (src/world/guns.js). Gun wood as a grain family, in the fixed order: strokes
+  // lying across the screen, rising, upright, falling, and the grain seen end-on (its rings)
+  WEAP_WH: ' .-=', WEAP_WD: ' .,/', WEAP_WV: " .'!|", WEAP_WB: ' .`\\', WEAP_WE: ' .:oO',
 };
 export const RAMP = {};
 Object.keys(RAMP_CHARS).forEach((k, i) => (RAMP[k] = i));

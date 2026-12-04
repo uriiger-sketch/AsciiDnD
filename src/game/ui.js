@@ -340,9 +340,20 @@ export class UI {
     const row = el('div', 'rowb');
     const btn = (label, run) => { const b = el('button', '', label); b.addEventListener('click', () => run(b)); row.appendChild(b); };
     btn('RESUME', () => this.menu());
+    btn('ARMOURY', () => g.inspect(GUNS[S.weapon] && S.weapon !== 'fists' ? S.weapon : 'knife', { ledger: true }));
     btn(g.sfx.muted ? 'SOUND: OFF' : 'SOUND: ON', (b) => { g.sfx.muted = !g.sfx.muted; b.textContent = g.sfx.muted ? 'SOUND: OFF' : 'SOUND: ON'; });
     btn('QUIT TO TITLE', () => { j.hidden = true; g.paused = false; g.onQuit && g.onQuit(); });
     box.appendChild(row);
+    // the armoury, last: what you carry turns on black; what you lack is only an outline
+    h('ARMOURY');
+    const arms = el('div', 'rowb arms');
+    for (const k of ['knife', 'rusty', 'colt', 'shotgun', 'rifle']) {
+      const have = k === 'knife' ? S.knife : S.guns.includes(k);
+      const b = el('button', 'arm' + (have ? '' : ' no'), GUNS[k].name);
+      b.addEventListener('click', () => g.inspect(k, { ledger: true }));
+      arms.appendChild(b);
+    }
+    box.appendChild(arms);
     j.hidden = false;
   }
 }
