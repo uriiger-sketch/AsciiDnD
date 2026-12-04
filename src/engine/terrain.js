@@ -9,6 +9,7 @@
 import { Program, texture, bindTex, UNIT } from './gl.js';
 import { COMMON, HEADER, GLYPH_FS, GLYPH_FX, RAMP_DEFS } from './glsl.js';
 import { G } from './atlas.js';
+import { SALT, DUNES, ROAD_FAR } from '../world/land.js';
 
 export const S0 = 0.125; // finest glyph spacing, metres
 const TILE = 16; // glyph cells per tile edge
@@ -28,7 +29,8 @@ uniform sampler2D u_tiles;
 uniform int u_tileBase;
 uniform int u_salt;
 // Decodes which world cell this instance is, with stable per-cell random numbers.
-void tileCell(out vec2 xz, out float s, out int lvl, out vec3 r, out vec3 r2){
+// xz is the glyph's jittered spot, cc the middle of its cell.
+void tileCell(out vec2 xz, out vec2 cc, out float s, out int lvl, out vec3 r, out vec3 r2){
   int tid = (gl_InstanceID >> 8) + u_tileBase;
   int loc = gl_InstanceID & 255;
   vec4 tile = texelFetch(u_tiles, ivec2(tid & ${TILE_TEX_W - 1}, tid / ${TILE_TEX_W}), 0);
@@ -37,6 +39,7 @@ void tileCell(out vec2 xz, out float s, out int lvl, out vec3 r, out vec3 r2){
   r = hash3(ivec3(cell, lvl + u_salt * 64));
   r2 = hash3(ivec3(cell.y + 9173, cell.x - 3571, lvl + 57 + u_salt * 64));
   xz = (vec2(cell) + r.xy) * s;
+  cc = (vec2(cell) + 0.5) * s;
 }
 `;
 
@@ -44,20 +47,79 @@ const WATER_GLSL = `
 vec3 waterAlbedo(float depth){
   return mix(vec3(0.07, 0.36, 0.33), vec3(0.012, 0.08, 0.15), smoothstep(0.0, 2.6, depth));
 }
-vec3 waterNormal(vec2 xz){
+// The water's surface: three trains of small waves, bent by a slow drift so they never lattice.
+// xyz: normal, w: swell (-1 trough .. 1 crest)
+vec4 waterWaves(vec2 xz){
   float t = TIME;
-  vec2 w = vec2(
-    sin(dot(xz, vec2(0.9, 0.4)) * 1.3 + t * 1.6) + sin(dot(xz, vec2(-0.5, 1.1)) * 2.3 + t * 2.3),
-    cos(dot(xz, vec2(0.3, -0.8)) * 1.7 + t * 1.9) + sin(dot(xz, vec2(1.2, 0.2)) * 2.9 - t * 2.7));
-  return normalize(vec3(w.x * 0.075, 1.0, w.y * 0.075));
+  float wp = noise4(xz * 0.021 + vec2(t * 0.004, 0.0)).g * 7.0;
+  vec2 k1 = vec2(0.86, 0.5) * 1.5, k2 = vec2(-0.42, 0.91) * 2.4, k3 = vec2(0.31, -0.95) * 3.6;
+  float a1 = dot(xz, k1) + t * 1.7 + wp, a2 = dot(xz, k2) + t * 2.2 + wp * 0.6, a3 = dot(xz, k3) - t * 2.9 + wp * 1.3;
+  vec2 g = k1 * (cos(a1) * 0.5) + k2 * (cos(a2) * 0.3) + k3 * (cos(a3) * 0.2);
+  float h = sin(a1) * 0.5 + sin(a2) * 0.3 + sin(a3) * 0.2;
+  return vec4(normalize(vec3(-g.x * 0.055, 1.0, -g.y * 0.055)), h);
+}
+vec3 waterNormal(vec2 xz){ return waterWaves(xz).xyz; }
+`;
+
+// Where the land draws lines: what each line is made of, and the shared constants.
+const LAND_GLSL = (L) => `
+const vec2 SALT_C = vec2(${SALT.x.toFixed(1)}, ${SALT.z.toFixed(1)});
+const vec2 DUNE_C = vec2(${DUNES.x.toFixed(1)}, ${DUNES.z.toFixed(1)});
+const vec2 FALLS = vec2(${L.falls.base[0].toFixed(2)}, ${L.falls.base[1].toFixed(2)});
+const vec2 WINDP = vec2(0.86, 0.5); // the prevailing wind that combed the sand
+// signed distance across the nearest road, metres
+float roadAt(vec2 xz){ return (textureLod(u_tcol, xz * u_world.y + 0.5, 0.0).a - 0.5) * ${(2 * ROAD_FAR).toFixed(1)}; }
+// wheel tracks: Main Street carries a pair each way, the trails one pair. Returns the signed
+// offset to the nearest rut and to the middle of its lane (where the horses walk).
+vec2 rutOffset(float rd, vec2 xz){
+  float lane = abs(xz.y) < 9.0 && abs(xz.x) < 158.0 ? (rd < 0.0 ? -2.2 : 2.2) : 0.0;
+  float rel = rd - lane + (noise4(xz * 0.037).r - 0.5) * 0.7;
+  return vec2(rel - (rel < 0.0 ? -0.74 : 0.74), rel);
+}
+float rutStrength(vec2 xz){ return smoothstep(0.28, 0.5, noise4(xz * 0.021 + 0.13).a); }
+// ripple crests sit on the integers of this field (about 1.6 m apart)
+float rippleField(vec2 xz){ return dot(xz, WINDP) * 0.62 + noise4(xz * 0.013).g * 3.2; }
+// cracked crust of the salt pan: offset to the nearest crack wall (xy, metres), and its normal (zw)
+vec4 crackAt(vec2 xz){
+  const float SC = 3.4;
+  vec2 q = xz / SC, ip = floor(q);
+  float d1 = 1e9, d2 = 1e9; vec2 p1 = vec2(0.0), p2 = vec2(0.0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 c = ip + vec2(i, j);
+    vec2 pt = c + 0.12 + 0.76 * hash3(ivec3(ivec2(c), 911)).xy;
+    float dd = dot(pt - q, pt - q);
+    if (dd < d1) { d2 = d1; p2 = p1; d1 = dd; p1 = pt; } else if (dd < d2) { d2 = dd; p2 = pt; }
+  }
+  vec2 nr = normalize(p2 - p1);
+  float dist = dot(0.5 * (p1 + p2) - q, nr) * SC;
+  return vec4(nr * dist, nr);
 }
 `;
 
-const GROUND_VS = COMMON + GLYPH_FX + RAMP_DEFS + TILE_DECODE + WATER_GLSL + `
+const LINE_GLSL = `
+// A line drawn in characters. Given a point on a line in the world and the line's direction
+// there, pick the glyph whose stroke follows it on screen: across, rising, upright, falling
+// (set = their glyph layers), morphing between neighbours so nothing pops as the view turns.
+// lie > 0 settles a line toward the level (bedding that is level in the world).
+vec3 lineGlyph(vec3 p, vec3 tw, vec4 set, float lie){
+  vec4 a = u_viewProj * vec4(p, 1.0), b = u_viewProj * vec4(p + tw * 0.05, 1.0);
+  vec2 dd = (b.xy / max(b.w, 1e-4) - a.xy / max(a.w, 1e-4)) * u_viewport.xy;
+  dd.y *= 1.0 - lie;
+  float ang = mod(degrees(atan(dd.y, dd.x)) + 360.0, 180.0);
+  if (ang < 56.0) return vec3(set.x, set.y, smoothstep(23.0, 33.0, ang));
+  if (ang < 90.0) return vec3(set.y, set.z, smoothstep(68.0, 78.0, ang));
+  if (ang < 124.0) return vec3(set.z, set.w, smoothstep(102.0, 112.0, ang));
+  return vec3(set.w, set.x, smoothstep(147.0, 157.0, ang));
+}
+`;
+
+const GSET = (a, b, c, d) => `vec4(${G(a)}.0, ${G(b)}.0, ${G(c)}.0, ${G(d)}.0)`;
+
+const GROUND_VS = (L) => COMMON + GLYPH_FX + RAMP_DEFS + TILE_DECODE + WATER_GLSL + LAND_GLSL(L) + LINE_GLSL + `
 out vec2 v_uv; flat out vec4 v_gl; flat out vec3 v_ink; flat out vec2 v_fx;
 void main(){
-  vec2 xz; float s; int lvl; vec3 r, r2;
-  tileCell(xz, s, lvl, r, r2);
+  vec2 xz, cc; float s; int lvl; vec3 r, r2;
+  tileCell(xz, cc, s, lvl, r, r2);
   Terr T = terrainAt(xz);
   if (T.mask.a > 0.97) { gl_Position = CULL; return; }
   float depth = T.water - T.h;
@@ -68,52 +130,182 @@ void main(){
   float q = clamp(abs(dot(nUn, v)), ${Q_FLOOR.toFixed(3)}, 16.0);
   float sS = lodSpacing(d);
   float t = log2(sS / s) - 0.5 * log2(q);
-  float e = clamp((lodWeight(t, lvl) - r.z * 0.88) / 0.12, 0.0, 1.0);
-  if (e <= 0.0) { gl_Position = CULL; return; }
+  float lw = lodWeight(t, lvl);
+  // a level thins an area by 4^-t but a line only along its length, by 2^-t
+  float eL = clamp((sqrt(lw) - r.z * 0.88) / 0.12, 0.0, 1.0);
+  if (eL <= 0.0) { gl_Position = CULL; return; }
+  float e = clamp((lw - r.z * 0.88) / 0.12, 0.0, 1.0);
+  float r4 = fract(r2.z * 17.31 + r.x * 3.7);
 
   vec3 n = wet ? vec3(0.0, 1.0, 0.0) : normalize(vec3(-T.gm.x, 1.0, -T.gm.y));
   float slope = 1.0 - inversesqrt(1.0 + dot(T.g, T.g));
   vec3 alb = T.alb;
-  int ramp = R_SAND;
-  float fixedG = -1.0, lmod = 1.0;
+  int ramp = R_LAND_SAND;
+  float fixedG = -1.0, lmod = 1.0, dens = 1.0, wBias = 0.0, levK = 1.0, lie = 0.0;
   vec3 extra = vec3(0.0);
+  // a line through this cell: the offset from the cell's middle onto it, its direction in the
+  // world there, and the characters that draw it
+  bool line = false; vec2 lOff = vec2(0.0); vec3 lTan = vec3(1.0, 0.0, 0.0); vec4 lSet = vec4(0.0);
+  float claim = s * 0.5;
   float rock = clamp(T.mask.g + smoothstep(0.2, 0.42, slope), 0.0, 1.0);
   if (wet) {
-    n = waterNormal(xz);
+    vec4 ww = waterWaves(xz);
+    n = ww.xyz;
     alb = waterAlbedo(depth);
-    ramp = R_WATER;
+    ramp = R_LAND_WATER;
     vec3 hv = normalize(u_sunDir.xyz + v);
     float spec = pow(max(dot(n, hv), 0.0), 120.0);
     float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
     extra = u_sunColor.rgb * (u_sunDir.w * spec * 5.0) + u_skyHorizon.rgb * (fres * 0.55);
     if (depth < 0.25) alb = mix(T.alb * 0.6, alb, depth * 4.0);
-  } else if (r2.x < rock) {
-    // sandstone: horizontal beds, each its own hue, with dark grooves between them
-    float by = p.y * 0.17 + (noise4(xz * 0.0043).b - 0.5) * 5.0;
-    float bi = floor(by), bf = by - bi;
-    vec3 hb = hash3(ivec3(int(bi), 77, 13));
-    alb *= mix(vec3(0.6, 0.52, 0.52), vec3(1.28, 1.12, 0.96), hb.x);
-    if (hb.y > 0.78) alb = mix(alb, vec3(0.62, 0.50, 0.36), 0.55);
-    ramp = R_ROCK;
-    if (bf < 0.16 && slope > 0.16) { ramp = R_STRATA; lmod = 0.72; }
-    float streak = noise4(vec2(dot(xz, vec2(0.71, 0.71)) * 0.047, p.y * 0.0021)).g;
-    if (slope > 0.4 && streak > 0.6) lmod *= 0.62;
-  } else if (r2.x < rock + T.mask.a) {
-    ramp = R_DIRT;
+    float sw = ww.w;
+    lmod = 0.8 + 0.35 * sw;
+    dens = sw < -0.2 ? 0.12 : 0.4;
+    // the crests of the swell, drawn as lines that travel across the water. Of the two trains
+    // of waves, the one rolling toward (or away from) the eye shows: its crests lie across the view.
+    vec2 vxz = normalize(-v.xz + vec2(1e-4, 0.0));
+    float w1 = dot(vxz, vec2(0.86, 0.5)); w1 *= w1;
+    bool one = fract(r4 * 7.31) < w1;
+    vec2 kd = one ? vec2(0.86, 0.5) : vec2(-0.42, 0.91);
+    float kf = one ? 1.5 : 2.4;
+    float wp = noise4(cc * 0.021 + vec2(TIME * 0.004, 0.0)).g * 7.0;
+    float F = (dot(cc, kd) * kf + (one ? TIME * 1.7 + wp : TIME * 2.2 + wp * 0.6)) / 6.2832 - 0.25;
+    float fr = F - floor(F + 0.5);
+    float wl = 6.2832 / kf;
+    if (abs(fr) * wl < claim && s < 1.2 && r4 < 0.85) {
+      line = true; lOff = -fr * wl * kd; lTan = vec3(-kd.y, 0.0, kd.x);
+      lSet = ${GSET('~', '/', '|', '\\')}; lmod = 1.15; lie = 0.5;
+    }
+    // sun glitter: a few cells flash where the waves tip the sun at you
+    float tw = hash3(ivec3(int(r.x * 9e4), int(r.y * 9e4), int(TIME * 6.0))).x;
+    if (spec * u_sunDir.w > 0.12 && tw < 0.35) { fixedG = tw < 0.12 ? ${G('*')}.0 : ${G('+')}.0; lmod = 1.4; dens = 1.0; line = false; }
+    // white water where the falls come down, and a lip of foam along the shore
+    float fd = length(xz - FALLS) + (noise4(xz * 0.09 + TIME * 0.05).r - 0.5) * 9.0;
+    float foam = smoothstep(17.0, 4.0, fd);
+    if (depth < 0.09) foam = max(foam, 0.6 * smoothstep(0.09, 0.02, depth));
+    if (foam > r4) {
+      float ch = hash3(ivec3(int(r.x * 9e4), int(TIME * 5.0 + r.y * 3.0), 7)).x;
+      fixedG = ch < 0.3 ? ${G('o')}.0 : ch < 0.6 ? ${G('.')}.0 : ch < 0.8 ? ${G(':')}.0 : ${G('*')}.0;
+      alb = mix(alb, vec3(0.85, 0.9, 0.92), 0.85);
+      dens = 1.0; line = false;
+    }
   } else {
-    // wind ripples combed across the sand
-    float rip = sin(dot(xz, u_wind.xy) * 2.3 + noise4(xz * 0.013).g * 9.0);
-    lmod = 1.0 + 0.1 * rip;
-    if (rip > 0.72 && r2.y < 0.4 && T.mask.r < 0.3) fixedG = ${G('~')}.0;
+    bool isRock = r2.x < rock;
+    float salt = smoothstep(0.36, 0.5, T.alb.b) * (1.0 - smoothstep(${(SALT.r * 1.25).toFixed(1)}, ${(SALT.r * 1.4).toFixed(1)}, length(cc - SALT_C)));
+    float rd = roadAt(cc);
+    if (!isRock && T.mask.a > 0.3 && abs(rd) < 6.5) {
+      // wheel ruts, and the hoof prints between them
+      vec2 g2 = vec2(roadAt(cc + vec2(1.5, 0.0)) - rd, roadAt(cc + vec2(0.0, 1.5)) - rd) / 1.5;
+      float gl2 = max(dot(g2, g2), 1e-4);
+      vec2 ro = rutOffset(rd, cc);
+      float rs = rutStrength(cc) * smoothstep(0.3, 0.6, T.mask.a) * (1.0 - smoothstep(0.35, 0.6, s));
+      if (abs(ro.x) < claim && r4 < rs) {
+        line = true; lOff = -ro.x * g2 / gl2; lTan = cross(nUn, vec3(g2.x, 0.0, g2.y));
+        lSet = ${GSET('-', '/', '|', '\\')}; lmod = 0.85;
+      } else if (abs(ro.y) < claim && r4 < 0.3 * rs) {
+        // hoof prints: a staggered trail of small marks down the middle of the lane
+        line = true; lOff = -ro.y * g2 / gl2; lTan = cross(nUn, vec3(g2.x, 0.0, g2.y));
+        lSet = r4 < 0.15 * rs ? ${GSET(',', ',', ',', ',')} : ${GSET("'", "'", "'", "'")}; lmod = 0.8;
+      }
+    }
+    if (line) {
+    } else if (isRock) {
+      // sandstone: horizontal beds, each its own hue, parted by ledges and cut by joints
+      float N0 = noise4(cc * 0.0043).b;
+      float B = (T.h + dot(T.g, cc - xz)) * 0.17 + (N0 - 0.5) * 5.0;
+      float bi = floor(B);
+      vec3 hb = hash3(ivec3(int(bi), 77, 13));
+      alb *= mix(vec3(0.6, 0.52, 0.52), vec3(1.28, 1.12, 0.96), hb.x);
+      if (hb.y > 0.78) alb = mix(alb, vec3(0.62, 0.50, 0.36), 0.55);
+      // each bed its own grain: massive, finely laminated, or cross-bedded one way or the other
+      float fac = fract(hb.z * 7.13);
+      ramp = slope < 0.3 ? R_LAND_SCREE : hb.z < 0.4 ? R_LAND_ROCK : hb.z < 0.68 ? R_LAND_ROCKL : fac < 0.5 ? R_LAND_ROCKX : R_LAND_ROCKY;
+      levK = 1.15;
+      if (slope > 0.16) {
+        vec2 gN = vec2(noise4((cc + vec2(1.0, 0.0)) * 0.0043).b - N0, noise4((cc + vec2(0.0, 1.0)) * 0.0043).b - N0) * 5.0;
+        vec2 gB = 0.17 * T.g + gN;
+        // the lie of the face, smoothed over the facets of the height grid
+        vec2 uvc = cc * u_world.y + 0.5, du = vec2(6.0 * u_world.y, 0.0);
+        vec2 gS = vec2(textureLod(u_th, uvc + du.xy, 0.0).x - textureLod(u_th, uvc - du.xy, 0.0).x,
+                       textureLod(u_th, uvc + du.yx, 0.0).x - textureLod(u_th, uvc - du.yx, 0.0).x) / 12.0;
+        float gb2 = max(dot(gB, gB), 1e-5);
+        float fr = B - floor(B + 0.5);
+        // some partings stand out as ledges, some are hairlines, some have weathered away
+        vec3 hl = hash3(ivec3(int(floor(B + 0.5)), 91, 7));
+        bool ledge = hl.y > 0.62;
+        if (hl.x > 0.28 && (ledge || s < 1.1) && abs(fr) * inversesqrt(gb2) < claim && noise4(cc * 0.031 + bi * 0.17).r > 0.36) {
+          // the bed's edge is level: draw it along the face, not along every facet of it
+          line = true; lOff = -fr * gB / gb2; lTan = vec3(gS.y, 0.0, -gS.x); lie = 0.45;
+          lSet = ledge ? ${GSET('=', '/', '|', '\\')} : ${GSET('-', '/', '|', '\\')};
+          lmod = ledge ? 1.3 : 0.95; wBias = ledge ? 0.03 : 0.0;
+        } else if (slope > 0.3) {
+          // two sets of vertical joints, each crack running the height of one bed
+          vec2 jq = vec2(dot(cc, vec2(0.8, 0.6)) / 6.0, dot(cc, vec2(-0.6, 0.8)) / 8.5) + (noise4(cc * 0.017).rg - 0.5) * 0.7;
+          vec2 jf = jq - floor(jq + 0.5);
+          vec2 jd = abs(jf) * vec2(6.0, 8.5);
+          int k = jd.x < jd.y ? 0 : 1;
+          float jdist = k == 0 ? jd.x : jd.y;
+          vec2 jg = k == 0 ? vec2(0.8, 0.6) : vec2(-0.6, 0.8);
+          float ji = floor((k == 0 ? jq.x : jq.y) + 0.5);
+          if (jdist < claim && hash3(ivec3(int(ji), int(bi), 31 + k)).x < 0.5) {
+            line = true; lOff = -(k == 0 ? jf.x * 6.0 : jf.y * 8.5) * jg; lTan = cross(vec3(-gS.x, 1.0, -gS.y), vec3(jg.x, 0.0, jg.y));
+            lSet = ${GSET('-', '/', '|', '\\')}; lmod = 0.7;
+          }
+        }
+      }
+      // dark streaks of desert varnish hanging down the faces
+      float streak = noise4(vec2(dot(cc, vec2(0.71, 0.71)) * 0.047, T.h * 0.0021)).g;
+      if (slope > 0.4 && streak > 0.6) { lmod *= 0.62; if (!line) fixedG = ${G(':')}.0; }
+    } else if (salt > 0.25) {
+      // the salt pan dries into plates
+      ramp = R_LAND_SALT;
+      dens = 0.22;
+      if (s < 1.4 && r4 < salt * (1.0 - smoothstep(0.7, 1.4, s))) {
+        vec4 ck = crackAt(cc);
+        if (length(ck.xy) < claim) {
+          line = true; lOff = ck.xy; lTan = cross(nUn, vec3(ck.z, 0.0, ck.w));
+          lSet = ${GSET('-', '/', '|', '\\')}; lmod = 0.8; wBias = 0.04;
+        }
+      }
+    } else if (r2.x < rock + T.mask.a) {
+      ramp = R_LAND_DIRT;
+      dens = mix(1.0, 0.45, smoothstep(0.4, 0.9, T.mask.a)); // the street is swept quiet
+    } else {
+      float dune = smoothstep(${(DUNES.r).toFixed(1)}, ${(DUNES.r * 0.6).toFixed(1)}, length(cc - DUNE_C));
+      {
+        // wind ripples combed across the loose sand
+        float loose = (1.0 - smoothstep(0.1, 0.35, T.mask.r)) * (1.0 - T.mask.a) * max(dune, smoothstep(0.45, 0.65, noise4(cc * 0.006 + 0.4).b));
+        if (loose * (1.0 - smoothstep(2.0, 4.0, s)) > r4) {
+          // coarser levels keep every 2nd, 4th ... crest, so far ripples are a subset of near ones
+          float m = exp2(-max(float(lvl) - 2.0, 0.0));
+          float F = rippleField(cc) * m;
+          vec2 gF = vec2(rippleField(cc + vec2(0.3, 0.0)) * m - F, rippleField(cc + vec2(0.0, 0.3)) * m - F) / 0.3;
+          float gf2 = max(dot(gF, gF), 1e-4);
+          float fr = F - floor(F + 0.5);
+          if (abs(fr) * inversesqrt(gf2) < claim) {
+            line = true; lOff = -fr * gF / gf2; lTan = cross(nUn, vec3(gF.x, 0.0, gF.y));
+            lSet = ${GSET('~', '/', '(', '\\')}; lmod = 1.12;
+          }
+        }
+        dens = mix(1.0, 0.35, max(dune, loose));
+      }
+    }
   }
+  if (line) {
+    vec2 nx = cc + lOff;
+    p = vec3(nx.x, wet ? T.water : T.h + dot(T.g, nx - xz), nx.y);
+    tc = u_camPos.xyz - p; d = length(tc); v = tc / d;
+    e = eL;
+  } else if (r4 > dens) { gl_Position = CULL; return; }
+  if (e <= 0.0) { gl_Position = CULL; return; }
   alb *= 0.86 + 0.28 * r2.y;
   alb *= mix(1.0, 0.55, WET * (1.0 - float(wet)));
 
   float sh;
   vec3 irr = irradiance(p + n * 0.1, n, 0.15, sh);
   vec3 lit = (alb * irr * lmod + extra * sh) * EXPOSURE;
-  vec3 ink; float lev = inkLevel(lit, ink);
-  if (!wet) { float calm = mix(1.0, 0.6, T.mask.a); ink *= 0.7 * calm; lev *= 0.86 * mix(1.0, 0.82, T.mask.a); }
+  vec3 ink; float lev = inkLevel(lit, ink) * levK;
+  if (!wet) ink *= 0.8;
   float fog = fogAmount(p);
   vec3 ft = fogTint(-v);
   ink = mix(ink, ft, fog);
@@ -121,18 +313,24 @@ void main(){
   float f = clamp(lev + (r2.z - 0.5) * 3.6, 0.0, 15.0);
   float l0 = floor(f);
   float g0 = rampGlyph(ramp, l0), g1 = rampGlyph(ramp, min(l0 + 1.0, 15.0));
-  if (fixedG >= 0.0 && f > 2.0) { g0 = fixedG; g1 = fixedG; }
   float tm = g0 == g1 ? 0.0 : smoothstep(0.3, 0.7, f - l0);
+  float yo = 0.0;
+  if (line) {
+    if (lev < 0.8) { gl_Position = CULL; return; }
+    vec3 lg = lineGlyph(p, lTan, lSet, lie);
+    g0 = lg.x; g1 = lg.y; tm = lg.z;
+    yo = -0.5; // a line runs through the middle of its characters
+  } else if (fixedG >= 0.0 && f > 2.0) { g0 = fixedG; g1 = fixedG; tm = 0.0; }
   if (g0 < 0.5 && tm < 0.02) { gl_Position = CULL; return; }
 
   float hW = u_lod.z * min(sS, u_lod.x * d * 2.4) * e;   // close up, glyphs grow, but only so far
   vec2 c = vec2(float(gl_VertexID & 1) - 0.5, float(gl_VertexID >> 1));
-  vec3 wp = p + u_camRight.xyz * (c.x * hW * ASPECT) + u_camUp.xyz * (c.y * hW);
+  vec3 wp = p + u_camRight.xyz * (c.x * hW * ASPECT) + u_camUp.xyz * ((c.y + yo) * hW);
   gl_Position = u_viewProj * vec4(wp, 1.0);
   vec4 cb = u_viewProj * vec4(wp + v * (hW * 0.6), 1.0);
   gl_Position.z = cb.z / cb.w * gl_Position.w;
   v_uv = vec2(c.x + 0.5, 1.0 - c.y);
-  v_gl = vec4(g0, g1, tm, (lev / 15.0 - 0.5) * 0.07);
+  v_gl = vec4(g0, g1, tm, (lev / 15.0 - 0.5) * 0.07 + wBias);
   v_ink = ink;
   v_fx = glyphFx(hW * FOCAL / max(gl_Position.w, 0.01));
 }`;
@@ -146,11 +344,13 @@ void main(){
   o = vec4(v_ink * a, a);
 }`;
 
+// Grass is free strokes. Blades gather into tussocks that fan out from their hearts, darken
+// toward the root, and some carry seed heads; wildflowers grow in drifts of one colour.
 const STROKE_VS = COMMON + GLYPH_FX + TILE_DECODE + `
-out vec2 v_uv; flat out vec4 v_gl; flat out vec3 v_ink; flat out vec2 v_fx;
+out vec2 v_uv; flat out vec4 v_gl; flat out vec3 v_ink; flat out vec2 v_fx; flat out vec2 v_shade;
 void main(){
-  vec2 xz; float s; int lvl; vec3 r, r2;
-  tileCell(xz, s, lvl, r, r2);
+  vec2 xz, cc; float s; int lvl; vec3 r, r2;
+  tileCell(xz, cc, s, lvl, r, r2);
   Terr T = terrainAt(xz);
   float depth = T.water - T.h;
   vec3 nT = normalize(vec3(-T.gm.x, 1.0, -T.gm.y));
@@ -159,7 +359,15 @@ void main(){
   float pn = noise4(xz * 0.0061).a * 0.6 + noise4(xz * 0.047 + 0.21).r * 0.4;
   float dens = T.mask.r * smoothstep(0.30, 0.6, pn + T.mask.r * 0.44 - 0.08);
   float reed = smoothstep(-0.6, -0.05, depth) * (1.0 - smoothstep(0.12, 0.42, depth));
-  dens = max(dens, reed * 0.95) * (1.0 - smoothstep(0.18, 0.4, slope)) * (1.0 - T.mask.a);
+  // bunchgrass: close up, blades gather in tussocks with bare ground between
+  float clumpK = (1.0 - smoothstep(0.2, 0.55, s)) * (1.0 - reed);
+  vec2 ci = floor(xz / 0.9);
+  vec3 ch = hash3(ivec3(ivec2(ci), 4243));
+  vec2 fromC = xz - (ci + 0.25 + 0.5 * ch.xy) * 0.9;
+  float cd = length(fromC), cr = 0.2 + 0.2 * ch.z;
+  float tuft = 1.0 - smoothstep(cr * 0.55, cr, cd);
+  dens *= mix(1.0, 0.3 + 1.4 * tuft, clumpK);
+  dens = max(dens, reed * 0.95) * (1.0 - smoothstep(0.18, 0.4, slope)) * (1.0 - smoothstep(0.2, 0.6, T.mask.a));
   if (depth > 0.42 || r2.y >= dens) { gl_Position = CULL; return; }
 
   vec3 p = vec3(xz.x, max(T.h, T.water - 0.02), xz.y);
@@ -171,12 +379,12 @@ void main(){
   if (e <= 0.0) { gl_Position = CULL; return; }
 
   vec3 r3 = hash3(ivec3(int(r.x * 65536.0), int(r2.y * 65536.0), lvl + 5));
-  float tall = mix(0.34, 0.98, r2.x * r2.x) * (0.85 + 0.85 * moist) + reed * 1.0;
+  float tall = mix(0.34, 0.98, r2.x * r2.x) * (0.85 + 0.85 * moist) * mix(1.0, 0.7 + 0.5 * tuft, clumpK) + reed * 1.0;
   float hW = max(tall, u_lod.z * sS * 1.25) * e;
 
-  // lean with the wind; anything moving through the grass shoves it aside
+  // lean with the wind and away from the tussock's heart; anything moving shoves it aside
   vec3 wv = windAt(xz);
-  vec2 lean = wv.xy * (0.34 + 0.4 * r2.x);
+  vec2 lean = wv.xy * (0.34 + 0.4 * r2.x) + fromC / max(cd, 0.04) * (0.55 * smoothstep(0.0, cr, cd) * clumpK);
   int nd = int(u_counts.y);
   for (int i = 0; i < nd; i++) {
     vec4 ds = u_disturb[i];
@@ -189,14 +397,27 @@ void main(){
   vec3 alb = mix(straw, green, clamp(moist * 1.2 - 0.1 + (r2.z - 0.5) * 0.3, 0.0, 1.0));
   alb = mix(alb, sage, step(0.7, noise4(xz * 0.019 + 0.6).g) * 0.8 * (1.0 - moist));
   alb = mix(alb, T.alb, 0.2) * (0.7 + 0.6 * r3.x);
-  float glyph = r3.y < 0.62 ? ${G('|')}.0 : r3.y < 0.72 ? ${G('/')}.0 : r3.y < 0.82 ? ${G('\\')}.0
-              : r3.y < 0.9 ? ${G('!')}.0 : r3.y < 0.96 ? ${G('l')}.0 : ${G(';')}.0;
-  float glow = 0.0;
-  if (r3.z > 0.9935 && dens > 0.45) { // desert bloom
-    glyph = ${G('*')}.0;
-    alb = r3.x < 0.4 ? vec3(1.0, 0.42, 0.05) : r3.x < 0.65 ? vec3(0.42, 0.25, 0.95)
-        : r3.x < 0.85 ? vec3(1.0, 0.85, 0.2) : vec3(0.95, 0.95, 0.9);
-    glow = 0.25;
+  // straight blades, leaning ones, and a few that bow over
+  float glyph = r3.y < 0.58 ? ${G('|')}.0 : r3.y < 0.69 ? ${G('/')}.0 : r3.y < 0.8 ? ${G('\\')}.0
+              : s > 0.5 ? ${G('|')}.0 : r3.y < 0.9 ? ${G('(')}.0 : ${G(')')}.0; // far off, a bow reads as a bracket
+  float glow = 0.0, head = 0.0, grad = 1.0;
+  bool flower = false;
+  // the tallest dry stalks swell into seed heads
+  if (r2.x > 0.7 && moist < 0.55 && reed < 0.5 && r3.z < 0.45) {
+    glyph = ${G('|')}.0;
+    head = 1.0;
+    alb = mix(alb, vec3(0.78, 0.62, 0.36), 0.45);
+    tall *= 1.12;
+  }
+  // wildflowers bloom in drifts, each drift mostly one kind
+  float drift = smoothstep(0.6, 0.74, noise4(xz * 0.031 + 0.77).b);
+  if (r3.z > 0.995 - 0.05 * drift && dens > 0.3 && reed < 0.5) {
+    flower = true;
+    float kind = fract(noise4(xz * 0.009 + 0.31).r * 3.7 + (r3.x > 0.85 ? 0.5 : 0.0));
+    alb = kind < 0.2 ? vec3(1.0, 0.42, 0.05) : kind < 0.4 ? vec3(0.42, 0.28, 0.95) : kind < 0.6 ? vec3(1.0, 0.82, 0.18)
+        : kind < 0.8 ? vec3(0.95, 0.2, 0.14) : vec3(0.95, 0.93, 0.86);
+    glyph = kind < 0.4 || kind > 0.8 ? ${G('*')}.0 : ${G('+')}.0;
+    glow = 0.25; grad = 0.0;
   }
 
   vec3 nB = normalize(nT + vec3(lean.x, 0.5, lean.y) * 0.45);
@@ -209,6 +430,11 @@ void main(){
   float fog = fogAmount(p);
   ink = mix(ink, fogTint(-v), fog);
 
+  if (flower) {
+    // a head held up on its stem, the right way up
+    p.y += tall * 0.55;
+    dirW = vec3(0.0, 1.0, 0.0);
+  }
   vec4 c0 = u_viewProj * vec4(p, 1.0);
   vec4 c1 = u_viewProj * vec4(p + dirW * hW, 1.0);
   if (c0.w < 0.2) { gl_Position = CULL; return; }
@@ -218,9 +444,10 @@ void main(){
   vec2 ad = len > 1e-3 ? axis / len : vec2(0.0, 1.0);
   float full = hW * FOCAL / c0.w;
   len = max(len, full * 0.6);
+  float wid = min(len * ASPECT * 0.9, u_lod.w * 2.6);
+  if (flower) { ad = vec2(0.0, 1.0); len = max(min(full * 0.32, tall * 0.4 * FOCAL / c0.w), u_lod.w * 1.6); wid = len * ASPECT; }
   vec2 rt = vec2(ad.y, -ad.x);
   vec2 c = vec2(float(gl_VertexID & 1) - 0.5, float(gl_VertexID >> 1));
-  float wid = min(len * ASPECT * 0.9, u_lod.w * 2.6);
   vec2 px = ad * (c.y * len) + rt * (c.x * wid);
   gl_Position = vec4((a + px * u_viewport.zw * 2.0) * c0.w, c0.z, c0.w);
   vec4 cb = u_viewProj * vec4(p + v * (hW * 0.5), 1.0);
@@ -229,6 +456,21 @@ void main(){
   v_gl = vec4(glyph, glyph, 0.0, mix(-0.07, 0.05, clamp(lev / 12.0, 0.0, 1.0)));
   v_ink = ink;
   v_fx = glyphFx(wid / (ASPECT * 0.9));
+  v_shade = vec2(grad, head);
+}`;
+
+// Blades are lit from the tip: darker toward the root, where they stand in each other's shade.
+const STROKE_FS = HEADER + GLYPH_FS + `
+flat in vec3 v_ink; flat in vec2 v_shade;
+out vec4 o;
+void main(){
+  // a seed head: the stroke swells into a spindle just below its tip
+  float d = textureLod(u_atlas, vec3(v_uv, v_gl.x), v_fx.y).r;
+  float swell = v_shade.y * smoothstep(0.42, 0.14, v_uv.y) * smoothstep(0.0, 0.1, v_uv.y);
+  float a = smoothstep(0.5 - v_fx.x, 0.5 + v_fx.x, d + v_gl.w + swell * 0.13);
+  if (a < 0.004) discard;
+  float along = v_uv.y; // 1 at the root, 0 at the tip
+  o = vec4(v_ink * (a * mix(1.0, mix(1.18, 0.42, along * along), v_shade.x) * (1.0 + 0.25 * swell)), a);
 }`;
 
 // The paper under the ink: the land's own colour, lit, at a fraction of full strength. Light is
@@ -253,46 +495,83 @@ void main(){
   gl_Position = u_viewProj * vec4(p, 1.0);
 }`;
 
-const PROXY_FS = COMMON + WATER_GLSL + `
+const PROXY_FS = (L) => COMMON + WATER_GLSL + LAND_GLSL(L) + `
 in vec3 v_p; in vec3 v_irr; in vec4 v_fog; in float v_sh;
 out vec4 o;
 void main(){
   vec2 xz = v_p.xz, uv = xz * u_world.y + 0.5;
   vec4 a = textureLod(u_th, uv, 0.0);
   vec4 mask = textureLod(u_tmask, uv, 0.0);
-  vec3 alb = textureLod(u_tcol, uv, 0.0).rgb;
+  vec4 col = textureLod(u_tcol, uv, 0.0);
+  vec3 alb = col.rgb;
   float depth = a.w - a.x;
   float slope = 1.0 - inversesqrt(1.0 + dot(a.yz, a.yz));
   vec4 big = noise4(xz * 0.0043);
   vec3 extra = vec3(0.0);
+  vec3 v = normalize(u_camPos.xyz - v_p);
+  float fw = length(fwidth(xz)); // metres per pixel
   if (depth > 0.0) {
     // water: depth colour, the sky lying on it at a low angle, and a path of light under the sun
-    vec3 n = waterNormal(xz), v = normalize(u_camPos.xyz - v_p);
+    vec4 ww = waterWaves(xz);
+    vec3 n = ww.xyz;
     vec3 wa = waterAlbedo(depth);
     alb = depth < 0.25 ? mix(alb * 0.6, wa, depth * 4.0) : wa;
     float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
     float spec = pow(max(dot(n, normalize(u_sunDir.xyz + v)), 0.0), 90.0);
     extra = u_skyHorizon.rgb * (fres * 0.7) + u_sunColor.rgb * (u_sunDir.w * spec * 4.0 * v_sh);
+    // bands of swell, and white water under the falls
+    alb *= 0.85 + 0.3 * ww.w * (1.0 - smoothstep(0.05, 0.4, fw));
+    float fd = length(xz - FALLS) + (noise4(xz * 0.09 + TIME * 0.05).r - 0.5) * 9.0;
+    alb = mix(alb, vec3(0.7, 0.78, 0.8), smoothstep(17.0, 3.0, fd) * 0.7);
   } else {
     float rock = clamp(mask.g + smoothstep(0.2, 0.42, slope), 0.0, 1.0);
     // sandstone: horizontal beds, each its own hue, with a dark groove under every one
-    float by = a.x * 0.17 + (big.b - 0.5) * 5.0;
+    float by = v_p.y * 0.17 + (big.b - 0.5) * 5.0; // the drawn surface, not the height map: beds stay level
     float bi = floor(by), bf = by - bi;
     vec3 hb = hash3(ivec3(int(bi), 77, 13));
     vec3 bed = alb * mix(vec3(0.6, 0.52, 0.52), vec3(1.28, 1.12, 0.96), hb.x);
     if (hb.y > 0.78) bed = mix(bed, vec3(0.62, 0.50, 0.36), 0.55);
     bed *= mix(0.58, 1.0, smoothstep(0.0, 0.2, bf)) * mix(1.0, 0.86, smoothstep(0.75, 1.0, bf));
     // water stains running down the steep faces
-    float streak = noise4(vec2(dot(xz, vec2(0.71, 0.71)) * 0.047, a.x * 0.0021)).g;
+    float streak = noise4(vec2(dot(xz, vec2(0.71, 0.71)) * 0.047, v_p.y * 0.0021)).g;
     bed *= mix(1.0, 0.7, smoothstep(0.55, 0.7, streak) * smoothstep(0.3, 0.5, slope));
     alb = mix(alb, bed, rock);
     // open ground: wind ripples, and slow drifts of lighter and darker country
-    float rip = sin(dot(xz, u_wind.xy) * 2.3 + noise4(xz * 0.013).g * 9.0);
-    alb *= 1.0 + 0.08 * rip * (1.0 - rock) * (1.0 - mask.a) * (1.0 - mask.r);
+    float rip = sin(rippleField(xz) * 6.2832);
+    alb *= 1.0 + 0.08 * rip * (1.0 - rock) * (1.0 - mask.a) * (1.0 - mask.r) * (1.0 - smoothstep(0.1, 0.5, fw));
     alb *= 0.88 + 0.26 * big.r;
-    alb *= mix(1.0, 0.6, WET);
+    // patches of redder and paler earth at the scale of a few strides and of a yard
+    vec4 mid = noise4(xz * 0.027 + 0.53);
+    float soil = (mid.g - 0.5) * (1.0 - rock);
+    alb *= vec3(1.0 + 0.16 * soil, 1.0 + 0.05 * soil, 1.0 - 0.1 * soil) * (1.0 + 0.1 * (mid.a - 0.5));
+    alb *= 1.0 + 0.12 * (noise4(xz * 0.19 + 0.11).r - 0.5) * (1.0 - smoothstep(0.05, 0.3, fw));
+    float wetK = WET;
+    // wheel ruts pressed into the roads: a dark groove with a lit lip, holding water after rain
+    float rd = (col.a - 0.5) * ${(2 * ROAD_FAR).toFixed(1)};
+    if (mask.a > 0.3 && abs(rd) < 6.5) {
+      vec2 ro = rutOffset(rd, xz);
+      float k = rutStrength(xz) * smoothstep(0.3, 0.6, mask.a) * (1.0 - smoothstep(0.12, 0.45, fw));
+      float groove = (1.0 - smoothstep(0.06, 0.2, abs(ro.x))) * k;
+      float lip = smoothstep(0.16, 0.26, abs(ro.x)) * (1.0 - smoothstep(0.3, 0.45, abs(ro.x))) * k;
+      alb *= (1.0 - 0.45 * groove) * (1.0 + 0.18 * lip);
+      wetK = max(wetK, groove * WET * 2.5);
+      // the lanes between are churned by hooves
+      alb *= 1.0 - 0.06 * k * (1.0 - smoothstep(0.2, 0.5, abs(ro.y)));
+    }
+    alb *= mix(1.0, 0.6, min(wetK, 1.0));
+    // after rain, the sky lies in the low places of the packed ground
+    if (WET > 0.01 && mask.a > 0.3) {
+      float pud = smoothstep(0.66, 0.7, noise4(xz * 0.11 + 0.7).g * 0.8 + noise4(xz * 0.5).b * 0.2) * smoothstep(0.4, 0.8, mask.a);
+      pud = min(pud + max(wetK - WET, 0.0) * 0.6, 1.0);
+      float fres = pow(1.0 - max(v.y, 0.0), 3.0);
+      extra += u_skyHorizon.rgb * (pud * WET * (0.15 + 0.55 * fres));
+      alb *= 1.0 - 0.45 * pud * WET;
+    }
   }
-  vec3 lit = (alb * v_irr + extra) * EXPOSURE;
+  // open ground carries little ink, so its paper is let show a little more
+  float rockK = clamp(mask.g + smoothstep(0.2, 0.42, slope), 0.0, 1.0);
+  float open = depth > 0.0 ? 0.0 : mix(0.4 * (1.0 - 0.5 * mask.r), 0.2, rockK);
+  vec3 lit = (alb * v_irr + extra) * EXPOSURE * (1.0 + open);
   o = vec4(mix(lit, v_fog.rgb, v_fog.a) * UNDER, 1.0);
 }`;
 
@@ -314,7 +593,7 @@ export class Terrain {
       tc[i * 4] = Math.min(255, land.col[i * 3] * 255);
       tc[i * 4 + 1] = Math.min(255, land.col[i * 3 + 1] * 255);
       tc[i * 4 + 2] = Math.min(255, land.col[i * 3 + 2] * 255);
-      tc[i * 4 + 3] = 255;
+      tc[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, land.road[i] / (2 * ROAD_FAR) + 0.5)) * 255);
       tm[i * 4] = land.veg[i] * 255;
       tm[i * 4 + 1] = land.rock[i] * 255;
       tm[i * 4 + 2] = land.moist[i] * 255;
@@ -383,9 +662,9 @@ export class Terrain {
     this.emptyVAO = gl.createVertexArray();
     this.nProxy = 0;
 
-    this.progGround = new Program(gl, 'ground', GROUND_VS, INK_FS);
-    this.progStroke = new Program(gl, 'stroke', STROKE_VS, INK_FS);
-    this.progProxy = new Program(gl, 'proxy', PROXY_VS, PROXY_FS);
+    this.progGround = new Program(gl, 'ground', GROUND_VS(land), INK_FS);
+    this.progStroke = new Program(gl, 'stroke', STROKE_VS, STROKE_FS);
+    this.progProxy = new Program(gl, 'proxy', PROXY_VS, PROXY_FS(land));
     this.planes = new Float32Array(24);
   }
 

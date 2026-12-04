@@ -53,19 +53,20 @@ export const ROADS = [
   { w: 4, pts: [[150, 0], [200, 20], [228, 58], [300, 80], [560, 180], [900, 300], [2100, 420]] }, // east trail (fords the creek)
   { w: 3.5, pts: [[-40, 0], [-70, -50], [-112, -88]] }, // up to Boot Hill
 ];
+export const ROAD_FAR = 8; // road distances are stored clamped to this
 export const DUNES = { x: -520, z: 780, r: 430 };
 export const SALT = { x: 760, z: 170, r: 230 };
 export const PRAIRIE = { x: -330, z: -60, r: 470 };
 export const BOOTHILL = { x: -118, z: -96, r: 46, h: 7.5 };
 
 const C = {
-  sand: srgb(0xc8a06a),
+  sand: srgb(0xcc9c6a),
   sandPale: srgb(0xddc08e),
-  sandRed: srgb(0xbb7444),
+  sandRed: srgb(0xc26c42),
   rock: srgb(0xad5630),
   rockTop: srgb(0xb98c5c),
-  road: srgb(0xb69468),
-  prairie: srgb(0x9a8450),
+  road: srgb(0xbc9a7a),
+  prairie: srgb(0xa3885a),
   dune: srgb(0xe2c58c),
   salt: srgb(0xe6dfcc),
   riparian: srgb(0x726a3a),
@@ -161,6 +162,9 @@ export function generateLand() {
   const veg = new Float32Array(n * n), rock = new Float32Array(n * n);
   const moist = new Float32Array(n * n), pack = new Float32Array(n * n);
   const col = new Float32Array(n * n * 3);
+  // signed distance across the nearest road, metres (+ left of travel); the ground shader
+  // draws wheel ruts and hoof prints from it
+  const road = new Float32Array(n * n).fill(ROAD_FAR);
 
   // Creek water levels: monotone downstream so the water never climbs.
   const creekLevel = [];
@@ -281,10 +285,14 @@ export function generateLand() {
       }
 
       // roads and trails
-      if (nearRoad(x, z)) for (const road of ROADS) {
-        const d = polyDist(x, z, road.pts);
-        if (d < road.w + 4) {
-          const k = smoothstep(road.w * 0.5 + 3.5, road.w * 0.5, d) * (1 - rk);
+      if (nearRoad(x, z)) for (const rd of ROADS) {
+        const d = polyDist(x, z, rd.pts);
+        if (d < Math.abs(road[o])) {
+          const a = rd.pts[_i], b = rd.pts[_i + 1];
+          road[o] = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0 ? -d : d;
+        }
+        if (d < rd.w + 4) {
+          const k = smoothstep(rd.w * 0.5 + 3.5, rd.w * 0.5, d) * (1 - rk);
           pk = Math.max(pk, k * 0.75);
           vg *= 1 - k;
           cr = lerp(cr, C.road[0], k * 0.85); cg = lerp(cg, C.road[1], k * 0.85); cb = lerp(cb, C.road[2], k * 0.85);
@@ -337,7 +345,7 @@ export function generateLand() {
 
   const land = {
     n, size: WORLD, texel: TEXEL,
-    height: H, water: Wt, veg, rock, moist, pack, col,
+    height: H, water: Wt, veg, rock, moist, pack, col, road,
     gx: new Float32Array(n * n), gz: new Float32Array(n * n),
     poolLevel, townH, railH, creekLevel,
     falls: null,

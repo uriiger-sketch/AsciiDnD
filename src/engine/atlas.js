@@ -47,6 +47,16 @@ export const RAMP_CHARS = {
   FIG_SKIN: ' .,:;o',
   FIG_LEATHER: ' .:=%#',
   FIG_FELT: ' .-=#',
+  // the land: quiet stipple that leaves room for the lines drawn over it (ruts, beds, ripples)
+  LAND_SAND: " .,'`",
+  LAND_DIRT: " .,'`:",
+  LAND_ROCK: ' .,:;#',
+  LAND_ROCKL: ' .-=',
+  LAND_ROCKX: ' .,/',
+  LAND_ROCKY: ' .,\\',
+  LAND_SCREE: ' .,:;',
+  LAND_WATER: ' .-~=',
+  LAND_SALT: " .'`",
 };
 export const RAMP = {};
 Object.keys(RAMP_CHARS).forEach((k, i) => (RAMP[k] = i));
