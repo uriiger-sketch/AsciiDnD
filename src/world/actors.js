@@ -67,6 +67,10 @@ export function horseAndRider(coatHex = 0x7d4c2c, serape = [0xa33a2a, 0xd9c08a, 
   const leather = { color: srgb(0x4a2c1a), ramp: RAMP.FIG_LEATHER, flags: SOLID, bone: B.body, k: 0.03 };
   s.box([-0.05, 1.7, 0], [0.28, 0.06, 0.24], 0.04, leather);
   s.capsule([0.22, 1.74, 0], [0.26, 1.86, 0], 0.04, leather);
+  // a lariat coiled on the horn: loops of rope whose twist is a row of S round each loop,
+  // turning to ( ) where a loop goes edge on
+  const rope = { color: srgb(0xc0a26e), ramp: RAMP.FIG_LEATHER, flags: SOLID, bone: B.body, k: 0, size: 0.7, rows: { fam: RAMP.WRAP_BRAID_F, step: 0.05 } };
+  for (const [dx, dz, rr] of [[0, 0, 0.15], [0.012, -0.022, 0.13], [-0.01, 0.02, 0.165]]) s.torus([0.36 + dx, 1.56, -0.27 + dz], [0, 0, 1], rr, 0.022, rope);
   if (o.rider === false) return s.bake({ res: 0.06, seed: 99 });
   // --- rider
   const jeans = { color: srgb(0x2c3a5a), fam: FAM.cloth, grain: 'axis', flags: SOLID, bone: B.body, k: 0.05 };
@@ -78,10 +82,12 @@ export function horseAndRider(coatHex = 0x7d4c2c, serape = [0xa33a2a, 0xd9c08a, 
   }
   const shirtCol = srgb(o.shirt ?? 0x8a7a62);
   s.cone([0, 1.72, 0], [0.02, 2.24, 0], 0.2, 0.19, { color: shirtCol, fam: FAM.cloth, grain: 'axis', flags: SOLID, bone: B.torso, k: 0.05 });
-  // serape: a striped cone of cloth that flutters; its weave runs round, along the stripes
+  // serape: a cone of cloth that flutters, woven in rows that wrap it: each stripe is one row,
+  // round the shoulders and down over the saddle, so the stripes follow the body
   if (serape) s.cone([0.0, 1.78, 0], [0.02, 2.3, 0], 0.46, 0.22, {
-    color: (x, y) => stripes[Math.abs(Math.floor(y * 11)) % stripes.length],
+    color: (x, y, z, nx, ny, nz, row) => stripes[(row >> 1) % stripes.length],
     fam: FAM.cloth, grain: 'ring', flags: FLAG.RAMP | FLAG.CONTOUR | FLAG.SWAY, sway: (x, y) => clamp((2.3 - y) * 0.5, 0, 0.3), bone: B.torso, k: 0,
+    rows: { fam: RAMP.WRAP_LINE_F, pitch: 0.075, step: 0.062, stagger: true },
   });
   const skinCol = srgb(0xb9805a);
   const skin = { color: skinCol, fam: FAM.skin, grain: 'round', flags: SOLID, bone: B.rhead, k: 0.03, emis: 0.1 };

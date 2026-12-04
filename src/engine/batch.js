@@ -9,7 +9,7 @@
 
 import { Program } from './gl.js';
 import { COMMON, HEADER, GLYPH_FS, GLYPH_FX } from './glsl.js';
-import { G } from './atlas.js';
+import { G, RAMP } from './atlas.js';
 import { m4, rng } from './math.js';
 
 export const FLAG = {
@@ -105,7 +105,7 @@ uniform vec3 u_tone;                    // added to 1: recolours a shared templa
 uniform mat4 u_bones[${MAX_BONES}];
 #endif
 #ifndef OCCLUDER
-out vec2 v_uv; flat out vec4 v_gl; flat out vec3 v_ink; flat out vec3 v_bg; flat out vec2 v_fx; flat out float v_bare;
+out vec2 v_uv; flat out vec4 v_gl; flat out vec3 v_ink; flat out vec3 v_bg; flat out vec2 v_fx; flat out float v_bare; flat out vec2 v_row;
 #else
 flat out float v_y;
 #endif
@@ -207,7 +207,8 @@ void main(){
   int ramp = int(a_info.x);
   vec3 nv = mat3(u_view) * N;
   float bare = 0.0;
-  bool isRound = false;
+  bool isRound = false, wrapArc = false, wrapped = false;
+  vec2 rowN = vec2(0.0); // across a wrapped row, on screen: its card is lit along the row only
   if ((flags & 128u) != 0u) {
     // grain: the stroke follows the way the cloth, hide or hair runs, as it lies on screen
     vec3 Tw = mat3(B) * (a_aux.yzw * 2.0 - 1.0);
@@ -217,7 +218,18 @@ void main(){
 #ifdef BONES
     if ((flags & 32u) != 0u) bare = 1.0; // loose hair (a mane, a tail) is strokes with nothing behind
 #endif
-    if (isRound || across < 0.55) ramp += 4;
+    if (ramp >= ${RAMP.WRAP_BRAID_F} && ramp <= ${RAMP.WRAP_FOLD_V}) {
+      // rows wrapped round the form: the glyph turns with the surface. Face on, the family's own
+      // ring (S 8 o, = -, | !); where the surface turns away, a row that runs on round behind it
+      // curves out of sight as ( or ), and one that runs along the edge lies on it as - or |.
+      float f = dot(Nl, v) + (rnd - 0.5) * 0.16;
+      wrapped = true;
+      if (length(tv.xy) > 1e-4) rowN = normalize(vec2(-tv.y, tv.x)) * smoothstep(0.25, 0.6, across);
+      if (f < 0.45) {
+        if (across < 0.72) { ramp += nv.x < 0.0 ? 1 : 2; wrapArc = true; }
+        else ramp += abs(tv.y) > abs(tv.x) ? 4 : 3;
+      }
+    } else if (isRound || across < 0.55) ramp += 4;
     else {
       float an = atan(abs(tv.y), abs(tv.x));
       ramp += an < 0.5 ? 0 : an > 1.25 ? 2 : (tv.x * tv.y > 0.0 ? 1 : 3);
@@ -233,11 +245,13 @@ void main(){
     tm = g0 == g1 ? 0.0 : smoothstep(0.3, 0.7, f - l0);
   } else { g0 = float(a_info.x); g1 = g0; }
   if ((flags & 2u) != 0u && abs(nv.z) < 0.36 + rnd * 0.1) {
-    g0 = dirGlyph(atan(nv.x, -nv.y)); tm = 0.0; ink *= 1.2;
+    // the edge: a stroke along the outline, or where rows run round behind, the row's own curve
+    g0 = wrapArc ? (nv.x > 0.0 ? ${G(')')}.0 : ${G('(')}.0) : dirGlyph(atan(nv.x, -nv.y)); tm = 0.0; ink *= 1.2;
 #ifdef BONES
     // a figure's edge is drawn, not boxed: the stroke stands bare, without its card
     bare = 1.0;
-    if (isRound && abs(nv.x) > abs(nv.y) * 0.7) g0 = nv.x > 0.0 ? ${G(')')}.0 : ${G('(')}.0;
+    if (wrapArc) {}
+    else if (isRound && abs(nv.x) > abs(nv.y) * 0.7) g0 = nv.x > 0.0 ? ${G(')')}.0 : ${G('(')}.0;
     else if (abs(nv.y) > abs(nv.x) * 1.8 && nv.y < 0.0) g0 = ${G('_')}.0;
     // the line is the material's own hue, lifted so it always reads, warmed by the rim
     vec3 hue = alb / max(max(alb.r, max(alb.g, alb.b)), 0.03);
@@ -256,7 +270,8 @@ void main(){
   // pale stuff keeps more of its light in the card than dark stuff, so materials part by value
   vec3 bg = mix((flags & 1u) != 0u ? body : (body - alb * em * 3.2) * 0.3, ft, fog) * (UNDER * (1.0 + 0.9 * sqrt(luma(a_color.rgb * a_color.rgb))));
 #else
-  vec3 bg = mix(lit, ft, fog) * (UNDER * 1.5);
+  // rows keep less of the light in their backing, so the form is held by the rows themselves
+  vec3 bg = mix(lit, ft, fog) * (UNDER * (wrapped ? 1.1 : 1.5));
 #endif
   vec2 c = vec2(float(gl_VertexID & 1) - 0.5, float(gl_VertexID >> 1) - 0.5);
   vec3 wp;
@@ -275,31 +290,39 @@ void main(){
   }
   v_uv = vec2(c.x + 0.5, 0.5 - c.y);
   v_gl = vec4(g0, g1, tm, (lev / 15.0 - 0.5) * 0.06 + bare * 0.05);
-  v_ink = ink; v_bg = bg; v_bare = bare;
+  v_ink = ink; v_bg = bg; v_bare = bare; v_row = rowN;
   v_fx = glyphFx(hW * FOCAL / max(gl_Position.w, 0.01));
 #endif
 }`;
 
+// A wrapped row's card keeps its light along the row and falls dark between rows, so the rows
+// stand out as lines laid round the form (v_row: across the row on screen, 0 for other glyphs).
+const ROW_FS = `
+float rowShade(){
+  float acr = abs(dot((v_uv - 0.5) * vec2(ASPECT, -1.0), v_row));
+  return 1.0 - 0.62 * smoothstep(0.17, 0.36, acr);
+}
+`;
 const CARD_FS = HEADER + GLYPH_FS + `
-flat in vec3 v_ink; flat in vec3 v_bg; flat in float v_bare;
+flat in vec3 v_ink; flat in vec3 v_bg; flat in float v_bare; flat in vec2 v_row;` + ROW_FS + `
 out vec4 o;
 void main(){
   float a = glyphAlpha();
   vec2 q = abs(v_uv - 0.5);
   if (a < 0.5 && (v_bare > 0.5 || q.x > 0.36 || q.y > 0.46)) discard;
-  o = vec4(mix(v_bg, v_ink, a), 1.0);
+  o = vec4(mix(v_bg * rowShade(), v_ink, a), 1.0);
 }`;
 // Figures: the cards close up into one solid body (no seams between them), softly rounded so
 // the edge is the drawn outline, not a staircase of boxes.
 const CARD_B_FS = HEADER + GLYPH_FS + `
-flat in vec3 v_ink; flat in vec3 v_bg; flat in float v_bare;
+flat in vec3 v_ink; flat in vec3 v_bg; flat in float v_bare; flat in vec2 v_row;` + ROW_FS + `
 out vec4 o;
 void main(){
   float a = glyphAlpha();
   vec2 q = abs(v_uv - 0.5) * 2.0;
   q *= q; q *= q; // a squarish block, like a piece of type
   if (a < 0.5 && (v_bare > 0.5 || dot(q, q) > 1.0)) discard;
-  o = vec4(mix(v_bg, v_ink, a), 1.0);
+  o = vec4(mix(v_bg * rowShade(), v_ink, a), 1.0);
 }`;
 const INK_FS = HEADER + GLYPH_FS + `
 flat in vec3 v_ink; flat in vec3 v_bg;

@@ -17,9 +17,10 @@ const HP = {
 // screen; 'round' takes the family's end-on ramp and is outlined in ( ). Skin is a family
 // whose end-on slot is FIG_SKIN (round grain never reads the other four).
 export const FAM = { cloth: RAMP.FIG_CH, hide: RAMP.FIG_HH, fur: RAMP.FIG_FH, skin: RAMP.FIG_SKIN - 4 };
+const SILVER = srgb(0xd8dce4), GOLD = srgb(0xe8b84a), BRASS = srgb(0xc8963c);
 
 // o: { skin, shirt, pants, boots, hair, hat: 'wide'|'bowler'|'bonnet'|null, hatCol, dress, apron,
-//      coat, bandana, star, beard }  (colours are sRGB hex)
+//      coat, bandana, star, beard, duster, conchos, bandolier: 1 | 2 }  (colours are sRGB hex)
 export function person(o = {}) {
   const s = new Sculpt();
   const c = (hex, d) => srgb(hex ?? d);
@@ -31,13 +32,27 @@ export function person(o = {}) {
   // trunk
   s.cone([0, 0.96, 0], [0, 1.42, 0], 0.17, 0.2, cloth(shirt, HB.body, 0.06));
   s.sphere([0, 0.95, 0], 0.175, cloth(pants, HB.body, 0.05, { grain: [0, 1, 0] }));
-  // a gun belt: a dark band, and a buckle that catches the light
-  if (!o.dress) s.cylinder([0, 0.99, 0], [0, 1.06, 0], 0.188, { color: (x, y, z) => (x > 0.12 && Math.abs(z) < 0.06 ? [0.85, 0.62, 0.25] : srgb(0x2a1c14)), fam: FAM.hide, grain: 'ring', flags: SOLID, bone: HB.body, k: 0.01 });
+  // a gun belt: a dark band, and a buckle that catches the light. A concho belt is one row of
+  // silver discs round the waist, O face on, turning to 0 and ( ) as the belt goes round.
+  if (!o.dress && o.conchos) {
+    s.cylinder([0, 0.98, 0], [0, 1.07, 0], 0.192, { color: SILVER, ramp: RAMP.FIG_LEATHER, flags: SOLID, bone: HB.body, k: 0.01, emis: 0.12, size: 0.95,
+      rows: { fam: RAMP.WRAP_DISC_F, step: 0.08, from: 0.43, to: 0.57, mark: (row, k, x, y, z) => (x > 0.17 && Math.abs(z) < 0.04 ? { color: GOLD, emis: 0.3, size: 1.05 } : null) } });
+  } else if (!o.dress) s.cylinder([0, 0.99, 0], [0, 1.06, 0], 0.188, { color: (x, y, z) => (x > 0.12 && Math.abs(z) < 0.06 ? [0.85, 0.62, 0.25] : srgb(0x2a1c14)), fam: FAM.hide, grain: 'ring', flags: SOLID, bone: HB.body, k: 0.01 });
   if (o.dress) {
     s.cone([0, 1.02, 0], [0, 0.12, 0], 0.2, 0.4, cloth(c(o.dress), HB.body, 0, { flags: SOLID | FLAG.SWAY, sway: (x, y) => Math.max(0, (0.9 - y) * 0.12) }));
   }
   if (o.coat) {
     s.cone([0, 1.44, 0], [0, 0.55, 0], 0.22, 0.33, cloth(c(o.coat), HB.body, 0, { flags: SOLID | FLAG.SWAY, sway: (x, y) => Math.max(0, (1.2 - y) * 0.14) }));
+  }
+  if (o.duster) {
+    // a long duster, open down the front: its folds are rows that fall from the shoulders to the
+    // hem, crowding together where the coat turns away, so the cloth is drawn in its own lines
+    s.lathe([0, 0, 0], [[0.3, 0], [0.3, 0.37], [0.62, 0.33], [1.0, 0.27], [1.46, 0.215], [1.46, 0]], cloth(c(o.duster), HB.body, 0, {
+      flags: SOLID | FLAG.SWAY, sway: (x, y) => Math.max(0, (1.2 - y) * 0.16),
+      rows: { fam: RAMP.WRAP_FOLD_F, dir: 'rib', n: 26, step: 0.085, hMin: 0.31, hMax: 1.45, stagger: true },
+    }));
+    const p = s.prims[s.prims.length - 1], d0 = p.d;
+    p.d = (x, y, z) => (x > 0 ? Math.max(d0(x, y, z), 0.07 + (1.46 - y) * 0.13 - Math.abs(z)) : d0(x, y, z));
   }
   if (o.apron) s.box([0.14, 1.02, 0], [0.06, 0.34, 0.17], 0.03, cloth(c(o.apron), HB.body, 0, { grain: [0, 1, 0] }));
   if (o.star) s.sphere([0.2, 1.3, 0.09], 0.065, { color: [1.0, 0.8, 0.25], glyph: G('*'), flags: 0, bone: HB.body, k: 0, emis: 0.5, size: 1.3 });
@@ -61,12 +76,17 @@ export function person(o = {}) {
   const brim = { color: hatCol, fam: FAM.cloth, grain: 'ring', flags: SOLID, bone: HB.head, k: 0.02, size: 0.78 };
   const band = [Math.min(1, hatCol[0] * 2.4 + 0.03), Math.min(1, hatCol[1] * 2.0 + 0.02), Math.min(1, hatCol[2] * 1.6 + 0.01)];
   const felt = { color: hatCol, ramp: RAMP.FIG_FELT, flags: SOLID, bone: HB.head, k: 0.02 };
+  // a crown is set in rows that wind round it and spiral in over the top into the crease, like
+  // the rounds of a plaited hat; the lowest round is the band (silver conchos on a hard man's hat)
+  const crown = { ...felt, size: 0.62,
+    rows: { fam: RAMP.WRAP_LINE_F, spiral: true, pitch: 0.052, step: 0.05,
+      mark: (row, k) => (row === 0 ? (o.conchos && k % 2 ? { fam: RAMP.WRAP_DISC_F, color: SILVER, emis: 0.15 } : { color: band }) : null) } };
   if (o.hat === 'wide') {
     s.cylinder([0, 1.7, 0], [0, 1.78, 0], 0.29, brim);
-    s.cylinder([0, 1.77, 0], [0, 1.93, 0], 0.135, { ...felt, color: (x, y) => (y < 1.85 ? band : hatCol) });
+    s.lathe([0, 1.765, 0], [[0, 0], [0, 0.138], [0.08, 0.133], [0.15, 0.122], [0.168, 0.085], [0.152, 0.04], [0.14, 0]], crown);
   } else if (o.hat === 'bowler') {
     s.cylinder([0, 1.71, 0], [0, 1.78, 0], 0.19, brim);
-    s.sphere([0, 1.79, 0], 0.13, felt);
+    s.sphere([0, 1.79, 0], 0.13, crown);
   } else if (o.hat === 'bonnet') {
     s.sphere([-0.03, 1.66, 0], 0.16, felt);
     s.cylinder([0.02, 1.6, 0], [0.1, 1.7, 0], 0.17, brim);
@@ -90,6 +110,14 @@ export function person(o = {}) {
       s.cone([0, 0.5, 0.11 * z], [0, 0.1, 0.11 * z], 0.075, 0.065, cloth(pants, l));
       s.capsule([0, 0.06, 0.11 * z], [0.13, 0.05, 0.11 * z], 0.07, { color: boots, ramp: RAMP.FIG_LEATHER, flags: SOLID, bone: l, k: 0.02 });
     }
+  }
+  // bandoliers: brass cartridges standing in a row on a leather strap that wraps the chest from
+  // shoulder to hip, each round a | across the strap, following it round the body
+  for (let b = 0; b < (o.bandolier || 0); b++) {
+    const sd = b ? -1 : 1;
+    const sash = (t) => { const a = t * TAU; return [0.27 * Math.cos(a), 1.2 + 0.17 * Math.sin(a) * sd + (b ? 0.015 : 0), 0.27 * Math.sin(a)]; };
+    s.strip(sash, { color: srgb(0x3a2416), ramp: RAMP.FIG_LEATHER, fam: FAM.hide, grain: 'along', flags: SOLID, bone: HB.body, step: 0.07, lift: 0.02, size: 0.75 });
+    s.strip(sash, { color: BRASS, fam: RAMP.WRAP_SHELL_H, grain: 'across', flags: SOLID | FLAG.TWO_SIDED, bone: HB.body, step: 0.042, lift: 0.045, size: 0.62, emis: 0.18 });
   }
   return s.bake({ res: o.res ?? 0.062, clipY: 0.0, seed: o.seed ?? 5 });
 }

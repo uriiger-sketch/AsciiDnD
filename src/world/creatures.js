@@ -53,8 +53,9 @@ export const LOOKS = {
   you0: { shirt: 0xe6dcc2, pants: 0x7a6248, bandana: 0xc8362c, hair: 0x2a2019 },
   you: { shirt: 0xe6dcc2, pants: 0x7a6248, bandana: 0xc8362c, hair: 0x2a2019, hat: 'wide', hatCol: 0x6a5238, gun: 1 },
   thug: { hat: 'wide', hatCol: 0x1c1816, shirt: 0x8a3428, pants: 0x4a3c30, bandana: 0x1c1816, blade: 1 },
-  gunman: { hat: 'wide', hatCol: 0x2a201a, coat: 0x4a3a2e, shirt: 0x9a8a70, pants: 0x4a3c30, bandana: 0xb02c22, gun: 1 },
-  rifle: { hat: 'wide', hatCol: 0x5a4832, coat: 0x6a5a44, shirt: 0x9a8a70, pants: 0x5a4a38, rifle: 1, beard: 0x3a2e24 },
+  gunman: { hat: 'wide', hatCol: 0x2a201a, coat: 0x4a3a2e, shirt: 0x9a8a70, pants: 0x4a3c30, bandana: 0xb02c22, gun: 1, bandolier: 1 },
+  rifle: { hat: 'wide', hatCol: 0x5a4832, coat: 0x6a5a44, shirt: 0x9a8a70, pants: 0x5a4a38, rifle: 1, beard: 0x3a2e24, bandolier: 2 },
   dyn: { hat: 'bowler', hatCol: 0x2e2824, shirt: 0xc0642c, pants: 0x4a3c30, apron: 0x2e2420, beard: 0x2a2019 },
-  crowe: { hat: 'wide', hatCol: 0x100e12, coat: 0x1c1a22, shirt: 0x6a1812, pants: 0x1c1a22, bandana: 0x6a1812, gun: 1, gun2: 1, hair: 0x100e12 },
+  // Silas Crowe: a long black duster drawn in its own folds, silver conchos round his belt and hat
+  crowe: { hat: 'wide', hatCol: 0x100e12, duster: 0x34303a, shirt: 0x6a1812, pants: 0x1c1a22, bandana: 0x6a1812, gun: 1, gun2: 1, hair: 0x100e12, conchos: 1 },
 };
