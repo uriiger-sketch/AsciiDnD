@@ -119,7 +119,8 @@ export class Particles {
         d[o + 4] = a[0] + (b[0] - a[0]) * cf; d[o + 5] = a[1] + (b[1] - a[1]) * cf; d[o + 6] = a[2] + (b[2] - a[2]) * cf;
         d[o + 7] = a[3] + (b[3] - a[3]) * cf;
         const gl2 = k.glyphs;
-        d[o + 8] = k.sequence ? gl2[Math.min(gl2.length - 1, (t * gl2.length) | 0)] : gl2[(seed[i] * gl2.length) | 0];
+        if (k.steps) { const st = k.steps[Math.min(k.steps.length - 1, (t * k.steps.length) | 0)]; d[o + 8] = st[((seed[i] * 7919) | 0) % st.length]; }
+        else d[o + 8] = k.sequence ? gl2[Math.min(gl2.length - 1, (t * gl2.length) | 0)] : gl2[(seed[i] * gl2.length) | 0];
         d[o + 9] = k.lit ? 1 : 0;
         w++;
       }
@@ -153,19 +154,20 @@ export class Particles {
 }
 
 const gl_ = (s) => [...s].map(G);
+const steps = (...a) => a.map(gl_); // per stage of life, the glyphs a particle may wear
 export const KIND = {
-  flame: { glyphs: gl_('WM&$%A^*"\''), sequence: true, colors: [[2.6, 2.2, 1.3, 1], [2.4, 1.2, 0.25, 1], [1.7, 0.42, 0.06, 0.9], [0.5, 0.08, 0.02, 0]], size: [0.8, 0.34], gravity: -3.4, drag: 1.2, wind: 0.25, turb: 5 },
+  flame: { glyphs: gl_('@'), steps: steps('#@', '&%', '()', ')(', '^(', '^)', '"\'', '\'.'), colors: [[2.6, 2.2, 1.3, 1], [2.4, 1.2, 0.25, 1], [1.7, 0.42, 0.06, 0.9], [0.5, 0.08, 0.02, 0]], size: [0.8, 0.34], gravity: -3.4, drag: 1.2, wind: 0.25, turb: 5 },
   ember: { glyphs: gl_("*+.'"), colors: [[3.0, 1.4, 0.3, 1], [2.4, 0.7, 0.1, 1], [1.2, 0.2, 0.03, 0]], size: [0.22, 0.14], gravity: -1.1, drag: 0.6, wind: 0.6, turb: 7, additive: true },
-  smoke: { glyphs: gl_('~sS%&@'), sequence: true, colors: [[0.5, 0.42, 0.36, 0], [0.42, 0.4, 0.4, 0.5], [0.34, 0.34, 0.36, 0.3], [0.3, 0.3, 0.32, 0]], size: [0.35, 1.5], gravity: -1.0, drag: 0.5, wind: 1.0, turb: 2, lit: true },
+  smoke: { glyphs: gl_('~'), steps: steps('&%', '()', ')(', '~(', '~)', '~', '-~', '.'), colors: [[0.5, 0.42, 0.36, 0], [0.42, 0.4, 0.4, 0.5], [0.34, 0.34, 0.36, 0.3], [0.3, 0.3, 0.32, 0]], size: [0.35, 1.5], gravity: -1.0, drag: 0.5, wind: 1.0, turb: 2, lit: true },
   dust: { glyphs: gl_('.,:;*%'), colors: [[0.62, 0.48, 0.33, 0.0], [0.62, 0.48, 0.33, 0.85], [0.6, 0.47, 0.34, 0]], size: [0.25, 0.85], gravity: -0.25, drag: 2.2, wind: 0.5, turb: 1.5, lit: true },
   spray: { glyphs: gl_(".'*+:"), colors: [[1.0, 1.2, 1.4, 0.9], [0.8, 1.0, 1.25, 0.6], [0.6, 0.8, 1.0, 0]], size: [0.3, 0.6], gravity: 2.2, drag: 1.2, wind: 0.4, turb: 2, lit: true },
   tracer: { glyphs: gl_('*+'), colors: [[7, 6, 3.4, 1], [3.5, 2.2, 0.8, 0.7], [1, 0.4, 0.1, 0]], size: [0.36, 0.1], gravity: 0, drag: 0, wind: 0, additive: true },
-  muzzle: { glyphs: gl_('*#W@'), colors: [[9, 8, 5, 1], [5, 2.5, 0.6, 0.7], [1, 0.3, 0.05, 0]], size: [0.95, 0.25], gravity: 0, drag: 7, wind: 0, additive: true },
+  muzzle: { glyphs: gl_('*+x#*'), colors: [[9, 8, 5, 1], [5, 2.5, 0.6, 0.7], [1, 0.3, 0.05, 0]], size: [0.95, 0.25], gravity: 0, drag: 7, wind: 0, additive: true },
   chips: { glyphs: gl_("',`/\\"), colors: [[0.85, 0.7, 0.48, 1], [0.75, 0.6, 0.42, 1], [0.6, 0.5, 0.35, 0]], size: [0.24, 0.16], gravity: 9, drag: 0.5, wind: 0.1, lit: true, bounce: true },
   blood: { glyphs: gl_('.,:'), colors: [[0.8, 0.07, 0.05, 1], [0.6, 0.05, 0.04, 1], [0.4, 0.03, 0.02, 0]], size: [0.22, 0.14], gravity: 9, drag: 0.8, wind: 0, lit: true, bounce: true },
-  fireball: { glyphs: gl_('@#W&%*'), sequence: true, colors: [[10, 9, 6, 1], [8, 4, 0.9, 1], [3, 0.9, 0.1, 0.8], [0.6, 0.15, 0.03, 0]], size: [1.7, 0.8], gravity: -2.6, drag: 2.6, wind: 0.2, turb: 5, additive: true },
-  shock: { glyphs: gl_('()O0'), colors: [[6, 5, 3.6, 0.9], [2.2, 1.6, 1.0, 0.5], [0.5, 0.4, 0.3, 0]], size: [0.6, 1.0], gravity: 0, drag: 3.2, wind: 0, additive: true },
-  soot: { glyphs: gl_('~sS%&@#'), sequence: true, colors: [[0.22, 0.2, 0.18, 0], [0.17, 0.16, 0.16, 0.85], [0.15, 0.15, 0.16, 0.5], [0.12, 0.12, 0.13, 0]], size: [0.8, 3.2], gravity: -1.7, drag: 0.6, wind: 1, turb: 2, lit: true },
+  fireball: { glyphs: gl_('@'), steps: steps('@#', '#&', '&%', '%*', '()', '*+', '+.'), colors: [[10, 9, 6, 1], [8, 4, 0.9, 1], [3, 0.9, 0.1, 0.8], [0.6, 0.15, 0.03, 0]], size: [1.7, 0.8], gravity: -2.6, drag: 2.6, wind: 0.2, turb: 5, additive: true },
+  shock: { glyphs: gl_('()oO'), colors: [[6, 5, 3.6, 0.9], [2.2, 1.6, 1.0, 0.5], [0.5, 0.4, 0.3, 0]], size: [0.6, 1.0], gravity: 0, drag: 3.2, wind: 0, additive: true },
+  soot: { glyphs: gl_('~'), steps: steps('@#', '&%', '()', ')(', '~(', '~)', '~-', '.'), colors: [[0.22, 0.2, 0.18, 0], [0.17, 0.16, 0.16, 0.85], [0.15, 0.15, 0.16, 0.5], [0.12, 0.12, 0.13, 0]], size: [0.8, 3.2], gravity: -1.7, drag: 0.6, wind: 1, turb: 2, lit: true },
   coin: { glyphs: gl_('$'), colors: [[4, 3.2, 0.8, 1], [3, 2.4, 0.5, 1], [2, 1.5, 0.3, 0]], size: [0.5, 0.3], gravity: -2.4, drag: 1, wind: 0, additive: true },
   heal: { glyphs: gl_('+'), colors: [[1.5, 4, 1.8, 1], [1, 3, 1.2, 0.8], [0.4, 1.5, 0.5, 0]], size: [0.4, 0.25], gravity: -2.2, drag: 1.5, wind: 0, additive: true },
   spark: { glyphs: gl_('*+x'), colors: [[4, 3.6, 2.4, 1], [3, 1.6, 0.4, 0.8], [1, 0.3, 0.05, 0]], size: [0.2, 0.1], gravity: 9, drag: 0.4, wind: 0.1, additive: true, bounce: true },
@@ -188,7 +190,7 @@ export function emitFire(P, f, dt, wind) {
 // --- stateless weather ---------------------------------------------------------------------
 
 const WVS = COMMON + GLYPH_FX + `
-uniform int u_mode;        // 0 rain, 1 splash rings, 2 blowing dust, 3 fireflies, 4 waterfall, 5 mist
+uniform int u_mode;        // 0 rain, 1 splash rings, 2 blowing dust, 3 fireflies, 4 waterfall, 5 spray mist, 6 written mist
 uniform float u_amount;
 uniform vec4 u_a;          // mode parameters
 uniform vec4 u_b;
@@ -258,9 +260,14 @@ void main(){
     Terr T = terrainAt(xz);
     vec3 p = vec3(xz.x, max(T.h, T.water) + 0.05, xz.y);
     float d = distance(p, u_camPos.xyz);
-    float hW = max(0.25 + f * 0.55, u_lod.x * d * 1.3);
-    billboard(p + vec3(0.0, hW * 0.35, 0.0), hW);
-    v_gl = vec4(f < 0.2 ? ${G('.')}.0 : f < 0.45 ? ${G('o')}.0 : f < 0.75 ? ${G('O')}.0 : ${G('0')}.0, 0.0, 0.0, -0.03 - f * 0.06);
+    // a ring lying on the ground: an o, flattened by the angle you see the ground at
+    float hW = max(0.3 + f * 0.7, u_lod.x * d * 1.3);
+    float flat_ = clamp(abs(u_camPos.y - p.y) / max(d, 0.1), 0.22, 1.0);
+    vec2 cq = vec2(float(gl_VertexID & 1) - 0.5, float(gl_VertexID >> 1) - 0.5);
+    gl_Position = u_viewProj * vec4(p + u_camRight.xyz * (cq.x * hW * ASPECT * 1.6) + u_camUp.xyz * (cq.y * hW * flat_), 1.0);
+    v_uv = vec2(cq.x + 0.5, 0.5 - cq.y);
+    v_fx = glyphFx(hW * flat_ * FOCAL / max(gl_Position.w, 0.01));
+    v_gl = vec4(f < 0.18 ? ${G("'")}.0 : f < 0.5 ? ${G('o')}.0 : ${G('O')}.0, 0.0, 0.0, -0.03 - f * 0.06);
     vec3 amb = (u_ambSky.rgb * 1.8 + u_sunColor.rgb * u_sunDir.w * 0.5) * EXPOSURE + pointLights(p) * EXPOSURE;
     v_ink = vec3(0.6, 0.7, 0.85) * amb * (1.0 - f) * 0.7;
   } else if (u_mode == 2) {
@@ -308,6 +315,32 @@ void main(){
     float sh; vec3 irr = irradiance(p, normalize(vec3(-u_b.x, 0.6, -u_b.z)), 0.6, sh);
     v_ink = vec3(0.62, 0.8, 0.95) * irr * EXPOSURE * (0.55 + 0.6 * h2.x) * (0.5 + 0.7 * f);
     v_fx = glyphFx(len);
+  } else if (u_mode == 6) {
+    // Written mist: strata of ~ - = lying across the low country, drifting with the air. They are
+    // anchored in the world and only appear where the air is already thick, so they read as the
+    // haze itself, drawn.
+    vec3 box = vec3(520.0, 1.0, 520.0);
+    vec3 centre = vec3(u_camPos.x, 0.0, u_camPos.z) + vec3(u_camFwd.x, 0.0, u_camFwd.z) * 190.0;
+    vec3 p = vec3(h.x, 0.0, h.y) * box + vec3(u_wind.x, 0.0, u_wind.y) * (t * (0.6 + u_wind.z * 1.8));
+    p = mod(p - centre + box * 0.5, box) + centre - box * 0.5;
+    float gh = textureLod(u_th, p.xz * u_world.y + 0.5, 0.0).x;
+    float band = floor(h2.y * 4.0);                       // four layers: the mist lies in sheets
+    p.y = gh + 1.0 + band * (3.0 + 5.0 * u_a.y) + h2.z * 1.5;
+    float d = distance(p, u_camPos.xyz);
+    float fog = fogAmount(p);
+    float vis = smoothstep(28.0, 70.0, d) * (1.0 - smoothstep(0.55, 0.9, fog)) * (0.4 + fog);
+    if (vis < 0.02) { gl_Position = CULL; return; }
+    vec3 side = normalize(vec3(-u_wind.y, 0.0, u_wind.x) + vec3(u_camRight.x, 0.0, u_camRight.z) * 1.6);
+    float L = (4.0 + 10.0 * h2.x) * (1.0 + d * 0.012);
+    float len;
+    streak(p - side * L * 0.5, p + side * L * 0.5, 0.45, 6.0, len);
+    v_gl = vec4(h2.z < 0.45 ? ${G('~')}.0 : h2.z < 0.8 ? ${G('-')}.0 : ${G('=')}.0, 0.0, 0.0, -0.05);
+    // lit like any pale thing in the open, then lost into the haze behind it
+    float sh; vec3 irr = irradiance(p, vec3(0.0, 1.0, 0.0), 1.0, sh);
+    vec3 v = normalize(p - u_camPos.xyz);
+    vec3 lit = vec3(0.78, 0.8, 0.86) * irr * EXPOSURE * 0.55;
+    v_ink = mix(lit, fogTint(v) * 1.05, fog * 0.7) * (vis * u_a.x);
+    v_fx = glyphFx(min(len, u_lod.w * 2.2 / (ASPECT * 0.45)));
   } else {
     // mist boiling up where the water lands, with sparkles
     float life = 2.2 + h.x * 2.5;
@@ -346,6 +379,10 @@ export class Weather {
     this.prog.use();
     this.gl.bindVertexArray(this.vao);
     this._draw(2, 9000, Math.min(1, 0.05 + e.dust * 0.95 + e.wind * 0.12));
+    // mist lies in the valleys at dawn and dusk, all day in mist and dust, a little at night
+    const w = engine.atmo.w, low = Math.max(0, 1 - Math.abs(e.sunElev - 0.04) / 0.16);
+    const mist = Math.min(1, Math.max(0, (w.fog - 1.2) / 6) + low * 0.55 + e.night * 0.25 + w.wet * 0.3);
+    this._draw(6, 2600, mist, [Math.min(1, 0.35 + mist * 0.5), w.dust, 0, 0]);
     if (this.falls) {
       const f = this.falls;
       this._draw(4, 9000, 1, [f.x, f.y, f.z, f.width], [f.dir[0], f.bottom, f.dir[1], 0]);

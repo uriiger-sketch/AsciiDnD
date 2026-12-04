@@ -35,6 +35,10 @@
   /* ---- title and cards ---- */
   .veil { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center;
     background: radial-gradient(ellipse at center, rgba(8, 7, 11, 0.5), rgba(8, 7, 11, 0.9)); padding-block: 24px; }
+  .banner { margin: 0 0 4px; font: 700 clamp(6.5px, 2.55vw, 20px)/1.06 var(--mono); letter-spacing: 0; white-space: pre; text-align: left;
+    background: linear-gradient(to bottom, #fff8e0 0%, #ffd890 30%, #ffae55 52%, #ff7a3e 72%, #e04a3a 88%, #a8304a 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 0 10px rgba(255, 150, 60, 0.55)) drop-shadow(0 0 28px rgba(255, 110, 40, 0.3)); animation: dusk 9s ease-in-out infinite alternate; background-size: 100% 160%; }
+  @keyframes dusk { from { background-position: 0 0; } to { background-position: 0 100%; } }
   .word { font-size: clamp(26px, 9vw, 64px); letter-spacing: 0.42em; margin-right: -0.42em; font-weight: 700; text-shadow: 0 0 24px rgba(255, 154, 61, 0.35); }
   .kick { color: var(--ember); letter-spacing: 0.32em; text-transform: uppercase; font-size: 11px; }
   .lines { color: #cdbf9f; line-height: 1.7; font-size: 13px; text-shadow: 0 1px 8px #000; max-width: 34em; text-wrap: balance; white-space: pre-line; }
@@ -141,7 +145,7 @@
   #shots button, #weathers button { flex: 0 0 auto; white-space: nowrap; }
   @media (max-width: 520px) { .lab { min-width: 36px; } .read .wide { display: none; } .sub { max-width: 14em; } }
   @media (max-height: 460px) { #pad { grid-template-columns: 54px 54px 74px; grid-template-rows: 36px 38px 74px; bottom: calc(env(safe-area-inset-bottom, 0px) + 34px); } #toasts { top: 16%; } }
-  @media (prefers-reduced-motion: reduce) { #fade { transition: none; } .toast, #dlgMore, .btn.hot, #hpOn.low { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #fade { transition: none; } .banner { animation: none; } .toast, #dlgMore, .btn.hot, #hpOn.low { animation: none; } }
 </style>
 
 <div id="stage"><canvas id="view" aria-label="The town of Sundown, drawn in characters"></canvas></div>
@@ -183,7 +187,12 @@
 
 <div id="title" class="veil gut" hidden>
   <div class="kick">A western in 95 characters</div>
-  <div class="word">SUNDOWN</div>
+  <pre class="banner" role="img" aria-label="SUNDOWN">  _____ _    _ _   _ _____   ____  __          __ _   _ 
+ / ____| |  | | \ | |  __ \ / __ \ \ \        / /| \ | |
+| (___ | |  | |  \| | |  | | |  | | \ \  /\  / / |  \| |
+ \___ \| |  | | . ` | |  | | |  | |  \ \/  \/ /  | . ` |
+ ____) | |__| | |\  | |__| | |__| |   \  /\  /   | |\  |
+|_____/ \____/|_| \_|_____/ \____/     \/  \/    |_| \_|</pre>
   <div class="lines">Silas Crowe's gang took your horse, your gun and your name,
 and left you by the rails for the buzzards.
 <b>They forgot your boots.</b></div>
