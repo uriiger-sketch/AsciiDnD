@@ -73,25 +73,48 @@
   #stickBase.on { opacity: 1; }
   #stickBase::before { content: ""; position: absolute; left: -50px; top: -50px; width: 100px; height: 100px; border: 1px dashed var(--ink); border-radius: 50%; background: rgba(10, 8, 12, 0.25); }
   #nub { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border: 1px solid var(--ink); border-radius: 50%; background: var(--plate); display: grid; place-items: center; color: var(--ember); }
-  #stickHint { position: absolute; left: max(26px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 70px); width: 100px; height: 100px; border: 1px dashed var(--rule); border-radius: 50%;
+  #stickHint { position: absolute; left: max(26px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 124px); width: 100px; height: 100px; border: 1px dashed var(--rule); border-radius: 50%;
     display: grid; place-items: center; color: var(--faint); letter-spacing: 0.16em; font-size: 10px; pointer-events: none; }
   #stickBase.on ~ #stickHint { display: none; }
   @media (pointer: fine) { #stickHint { display: none; } }
-  #pad { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 46px);
-    display: grid; grid-template-columns: 60px 60px 86px; grid-template-rows: 44px 46px 86px; gap: 7px; touch-action: none; }
+  #pad { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 112px);
+    display: grid; grid-template-columns: 64px 86px; grid-template-rows: 40px 44px 86px; gap: 7px; touch-action: none; z-index: 2; }
+  #bLoad { grid-column: 1; grid-row: 2; } #bSwap { grid-column: 2; grid-row: 2; } #bRoll { grid-column: 1; grid-row: 3; } #bFire { grid-column: 2; grid-row: 3; }
   .btn { padding: 0; display: grid; place-items: center; letter-spacing: 0.12em; font-size: 11px; font-weight: 700; touch-action: none; background: rgba(10, 8, 12, 0.62); }
   .btn.off { color: var(--faint); border-style: dashed; font-weight: 400; }
   .btn.hot { color: var(--night); background: var(--ember); border-color: var(--ember); animation: blink 0.6s steps(2) infinite; }
   .btn.down { background: var(--ink); color: var(--night); }
   .btn.big { font-size: 15px; letter-spacing: 0.2em; border-color: var(--ember); color: var(--ember); border-radius: 50%; }
   .btn.big.down { background: var(--ember); color: var(--night); }
-  #bAct { grid-column: 1 / 4; letter-spacing: 0.24em; border-color: var(--ember); color: var(--ink); background: var(--plate); font-size: 12px; }
+  #bAct { grid-column: 1 / 3; grid-row: 1; letter-spacing: 0.24em; border-color: var(--ember); color: var(--ink); background: var(--plate); font-size: 12px; }
   #bAct::before { content: "[ "; color: var(--ember); } #bAct::after { content: " ]"; color: var(--ember); }
-  #status { position: fixed; left: 0; right: 0; bottom: 0; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); padding-top: 16px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px;
-    background: linear-gradient(to top, rgba(8, 7, 11, 0.9) 45%, rgba(8, 7, 11, 0)); pointer-events: none; font-size: 12.5px; white-space: pre; text-shadow: 0 1px 4px #000; }
+  /* the hotbar: a terminal box of numbered slots, each holding its thing drawn small in type */
+  #status { position: fixed; left: 0; right: 0; bottom: 0; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); padding-top: 18px; display: flex; flex-direction: column;
+    background: linear-gradient(to top, rgba(8, 7, 11, 0.92) 55%, rgba(8, 7, 11, 0)); pointer-events: none; font-size: 12px; white-space: pre; text-shadow: 0 1px 4px #000; }
+  #vitals, #bar { width: 100%; max-width: 470px; margin: 0 auto; }
+  #vitals { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 2px 7px; font-size: 11px; }
   #hpOn { color: #f0c8a0; } #hpOn.low { color: var(--blood); animation: blink 0.5s steps(2) infinite; } #hpOff { color: var(--faint); }
-  #gunName { color: var(--ember); letter-spacing: 0.14em; } #gunAmmo { letter-spacing: 0.12em; } #gunAmmo.low { color: var(--blood); }
-  #purse { color: #e8c860; margin-left: auto; }
+  #purse { color: #e8c860; letter-spacing: 0.06em; }
+  #bar { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); border: 1px solid rgba(239, 227, 200, 0.42); background: rgba(8, 7, 11, 0.72); pointer-events: auto; }
+  #barTitle { letter-spacing: 0.1em; min-width: 0; overflow: hidden; }
+  #barTitle::before { content: "[ "; color: var(--faint); } #barTitle::after { content: " ]"; color: var(--faint); }
+  #gunName { color: var(--ember); letter-spacing: 0.12em; } #gunAmmo { letter-spacing: 0.08em; color: var(--dim); } #gunAmmo:not(:empty)::before { content: " "; } #gunAmmo.low { color: var(--blood); }
+  .slot { position: relative; height: 58px; padding: 0; border: 0; border-left: 1px solid rgba(239, 227, 200, 0.2); border-radius: 0; background: transparent; color: var(--dim);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: none; overflow: hidden; letter-spacing: 0; }
+  .slot:first-of-type { border-left: 0; }
+  .slot:hover { border-color: rgba(239, 227, 200, 0.2); }
+  .slot b { position: absolute; left: 4px; top: 3px; font-weight: 400; font-size: 9px; line-height: 1; color: var(--faint); }
+  .slot pre { margin: 0 0 6px; font: 700 9px/1.02 var(--mono); color: inherit; white-space: pre; text-shadow: none; }
+  .slot i { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; font-style: normal; font-size: 9px; line-height: 1; letter-spacing: 0.06em; color: var(--faint); }
+  .slot.empty pre { color: rgba(239, 227, 200, 0.16); font-weight: 400; }
+  .slot.use pre { color: var(--ink); }
+  .slot.on { color: var(--ember); background: linear-gradient(to bottom, rgba(255, 154, 61, 0.2), rgba(255, 154, 61, 0.05)); box-shadow: inset 0 0 0 1px var(--ember); }
+  .slot.on::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--ember); }
+  .slot.on b { color: var(--ember); } .slot.on i { color: var(--ink); }
+  .slot.hot { animation: blink 0.6s steps(2) infinite; } .slot.hot pre, .slot.hot i { color: var(--ember); }
+  .slot.down { background: var(--ink); color: var(--night); } .slot.down pre, .slot.down b, .slot.down i { color: var(--night); }
+  .slot i.low { color: var(--blood); }
+  @media (min-width: 880px) { #pad { bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); } #stickHint { bottom: calc(env(safe-area-inset-bottom, 0px) + 70px); } }
   .dim { color: var(--faint); }
 
   #game .bot { position: fixed; left: 0; right: 0; bottom: 0; }
@@ -144,8 +167,9 @@
   #shots::-webkit-scrollbar, #weathers::-webkit-scrollbar { display: none; }
   #shots button, #weathers button { flex: 0 0 auto; white-space: nowrap; }
   @media (max-width: 520px) { .lab { min-width: 36px; } .read .wide { display: none; } .sub { max-width: 14em; } }
-  @media (max-height: 460px) { #pad { grid-template-columns: 54px 54px 74px; grid-template-rows: 36px 38px 74px; bottom: calc(env(safe-area-inset-bottom, 0px) + 34px); } #toasts { top: 16%; } }
-  @media (prefers-reduced-motion: reduce) { #fade { transition: none; } .banner { animation: none; } .toast, #dlgMore, .btn.hot, #hpOn.low { animation: none; } }
+  @media (max-height: 460px) { #pad { grid-template-columns: 56px 74px; grid-template-rows: 34px 38px 74px; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); } .slot { height: 46px; } .slot pre { font-size: 8px; } #vitals { padding-bottom: 6px; } #toasts { top: 16%; } }
+  @media (max-height: 460px) and (min-width: 880px) { #pad { bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); } }
+  @media (prefers-reduced-motion: reduce) { #fade { transition: none; } .banner { animation: none; } .toast, #dlgMore, .btn.hot, #hpOn.low, .slot.hot { animation: none; } }
 </style>
 
 <div id="stage"><canvas id="view" aria-label="The town of Sundown, drawn in characters"></canvas></div>
@@ -162,13 +186,18 @@
     <div id="stick"><div id="stickBase"><div id="nub">+</div></div><div id="stickHint">MOVE</div></div>
     <div id="pad">
       <button id="bAct" hidden></button>
-      <button id="bSwap" class="btn">SWAP</button><button id="bHeal" class="btn">HEAL</button><button id="bDyn" class="btn">DYN</button>
-      <button id="bLoad" class="btn">LOAD</button><button id="bRoll" class="btn">ROLL</button><button id="bFire" class="btn big">FIRE</button>
+      <button id="bLoad" class="btn">LOAD</button><button id="bSwap" class="btn">SWAP</button>
+      <button id="bRoll" class="btn">ROLL</button><button id="bFire" class="btn big">FIRE</button>
     </div>
     <div id="status" class="gut">
-      <span><span class="dim">HP </span><span id="hpOn"></span><span id="hpOff"></span><span id="hpNum" class="dim"></span></span>
-      <span><span id="gunName"></span>  <span id="gunAmmo"></span></span>
-      <span id="purse"></span>
+      <div id="vitals">
+        <span><span class="dim">HP </span><span id="hpOn"></span><span id="hpOff"></span><span id="hpNum" class="dim"></span></span>
+        <span id="barTitle"><span id="gunName"></span><span id="gunAmmo"></span></span>
+        <span id="purse"></span>
+      </div>
+      <div id="bar" role="toolbar" aria-label="Weapons and things, 1 to 6">
+        <button id="s1" class="slot"></button><button id="s2" class="slot"></button><button id="s3" class="slot"></button><button id="s4" class="slot"></button><button id="bHeal" class="slot"></button><button id="bDyn" class="slot"></button>
+      </div>
     </div>
   </div>
   <div class="bot">

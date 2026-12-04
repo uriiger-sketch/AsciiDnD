@@ -11,9 +11,24 @@ const el = (tag, cls, text) => {
   if (text !== undefined) e.textContent = text;
   return e;
 };
+// The hotbar: what each numbered slot holds, and how each thing is drawn in it.
+export const SLOTS = ['blade', 'side', 'shotgun', 'rifle', 'bandage', 'dynamite'];
+const SLOT_ID = ['s1', 's2', 's3', 's4', 'bHeal', 'bDyn'];
+const ICON = {
+  fists: ' nnnn \n(____)',
+  knife: '    __,\n=|==__/',
+  rusty: '  ____,\n /(o)-\'\n/_/',
+  colt: '  ____,\n /(o)-\'\n/_/',
+  shotgun: ' ,====-\n/_/',
+  rifle: '  _[-----\n\\_/\'',
+  bandage: '[=+=]',
+  dynamite: "  '*\n[!!!]",
+  none: '.',
+};
 const WAYS = ['^ ahead', '/ ahead, right', '> right', '\\ behind, right', 'v behind', '/ behind, left', '< left', '\\ ahead, left'];
 
 export class UI {
+  static SLOTS = SLOTS;
   constructor(g) {
     this.g = g;
     this.pending = null; // { type: 'say' | 'choose', ... }
@@ -128,6 +143,13 @@ export class UI {
     press('bRoll', () => g.roll());
     press('bLoad', () => g.reload());
     press('bSwap', () => g.swap());
+    // the hotbar: a tap on a weapon takes it up, a tap on a thing uses it
+    for (const id of SLOT_ID) {
+      const b = $(id);
+      b.textContent = '';
+      b.append(el('b'), el('pre'), el('i'));
+    }
+    press('s1', () => g.slot(0)); press('s2', () => g.slot(1)); press('s3', () => g.slot(2)); press('s4', () => g.slot(3));
     press('bHeal', () => g.heal());
     press('bDyn', () => g.throwDyn());
     press('bAct', () => g.act());
@@ -166,6 +188,7 @@ export class UI {
       else if (c === 'KeyG') g.throwDyn();
       else if (c === 'KeyT') g.goObjective();
       else if (c === 'KeyJ' || c === 'Enter') g.in.fire = true;
+      else if (/^(Digit|Numpad)[0-9]$/.test(c)) g.slot((+c.slice(-1) + 9) % 10); // 1 is the first slot, 0 the tenth
     });
     addEventListener('keyup', (e) => { keys.delete(e.code); axes(); if (e.code === 'KeyJ' || e.code === 'Enter') g.in.fire = false; });
     addEventListener('blur', () => { keys.clear(); g.in.mx = 0; g.in.my = 0; g.in.fire = false; });
@@ -202,18 +225,18 @@ export class UI {
     this.set('gunName', w.name);
     if (w.melee) this.set('gunAmmo', '', '');
     else {
+      // the cylinder itself is drawn in the gun's slot; up here, the rounds you carry
       const n = S.loaded[S.weapon] || 0;
-      this.set('gunAmmo', p.reloadT > 0 ? 'loading' + '.'.repeat(1 + (((p.reloadAll - p.reloadT) / p.reloadAll) * 3) | 0) : 'o'.repeat(n) + '.'.repeat(w.mag - n) + '  +' + S.ammo[w.ammo], n === 0 && p.reloadT <= 0 ? 'low' : '');
+      this.set('gunAmmo', p.reloadT > 0 ? 'loading' + '.'.repeat(1 + (((p.reloadAll - p.reloadT) / p.reloadAll) * 3) | 0) : '+' + S.ammo[w.ammo], n === 0 && p.reloadT <= 0 ? 'low' : '');
     }
     this.set('purse', '$' + S.money);
+    this.slots(g);
     // what your hands can do
     const b = (id, text, on, hot) => { this.set(id, text, 'btn' + (on ? '' : ' off') + (hot ? ' hot' : '') + (id === 'bFire' ? ' big' : '') + (this.downs.has(id) ? ' down' : '')); };
     b('bFire', w.melee ? (S.knife ? 'CUT' : 'HIT') : 'FIRE', true, false);
     b('bRoll', p.mounted ? '' : 'ROLL', !p.mounted && p.rollCd <= 0);
     b('bLoad', 'LOAD', !w.melee && (S.loaded[S.weapon] || 0) < w.mag && S.ammo[w.ammo] > 0, !w.melee && !(S.loaded[S.weapon] > 0) && p.reloadT <= 0 && S.ammo[w.ammo] > 0);
     b('bSwap', 'SWAP', S.guns.length + (S.knife ? 1 : 0) > 0);
-    b('bHeal', S.items.bandage ? 'HEAL ' + S.items.bandage : 'HEAL', S.items.bandage > 0 && p.hp < p.max, S.items.bandage > 0 && p.hp <= p.max * 0.35);
-    b('bDyn', S.items.dynamite ? 'DYN ' + S.items.dynamite : 'DYN', S.items.dynamite > 0);
     const act = $('bAct');
     if ((ctx ? ctx.label : '') !== this.last.act) { this.last.act = ctx ? ctx.label : ''; act.textContent = ctx ? ctx.label : ''; act.hidden = !ctx; }
     // the one you came for
@@ -225,6 +248,43 @@ export class UI {
       this.set('bossOff', '-'.repeat(n - f));
     }
     if (bb.hidden === !!boss) bb.hidden = !boss;
+  }
+
+  // the numbered slots, drawn afresh only when something in them changes
+  slots(g) {
+    const S = g.S, p = g.p;
+    for (let i = 0; i < SLOTS.length; i++) {
+      const k = SLOTS[i], id = SLOT_ID[i];
+      let w = null, icon = 'none', foot = '', cls = 'slot empty', label = '', footLow = false;
+      if (k === 'blade') { w = S.knife ? 'knife' : 'fists'; label = S.knife ? 'KNIFE' : 'FISTS'; }
+      else if (k === 'side') w = S.guns.includes('colt') ? 'colt' : S.guns.includes('rusty') ? 'rusty' : null;
+      else if (k === 'shotgun' || k === 'rifle') w = S.guns.includes(k) ? k : null;
+      if (w) {
+        const gun = GUNS[w];
+        icon = w; cls = 'slot';
+        label = label || gun.name;
+        if (!gun.melee) { const n = S.loaded[w] || 0; foot = 'o'.repeat(n) + '.'.repeat(Math.max(0, gun.mag - n)); footLow = n === 0; }
+        if (S.weapon === w) cls += ' on';
+      } else if (k === 'bandage' || k === 'dynamite') {
+        const n = S.items[k] || 0;
+        label = k === 'bandage' ? 'HEAL' : 'DYN';
+        if (n > 0) {
+          icon = k; foot = 'x' + n; cls = 'slot use';
+          if (k === 'bandage' && p.hp <= p.max * 0.35 && p.hp < p.max) cls += ' hot';
+        } else foot = label.toLowerCase();
+      }
+      if (this.downs.has(id)) cls += ' down';
+      const key = icon + '|' + foot + '|' + cls + '|' + footLow;
+      if (this.last[id] === key) continue;
+      this.last[id] = key;
+      const e = $(id), [nb, pre, ft] = e.children;
+      nb.textContent = String(i + 1);
+      pre.textContent = ICON[icon];
+      ft.textContent = foot;
+      ft.className = footLow ? 'low' : '';
+      e.className = cls;
+      e.setAttribute('aria-label', `${i + 1}: ${label || k}${foot ? ' ' + foot : ''}`);
+    }
   }
 
   toast(html) {

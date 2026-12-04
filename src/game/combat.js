@@ -2,9 +2,10 @@
 // Dangerous attacks announce themselves in glyphs (a red line, a ring, a lane) before they land.
 
 import { m4, clamp, lerp, TAU } from '../engine/math.js';
-import { KIND } from '../engine/particles.js';
+import { KIND, TRAIL } from '../engine/particles.js';
 import { posePerson } from '../world/people.js';
 import { poseHorse } from '../world/actors.js';
+import { DEEDS } from './game.js';
 
 const RED = [1, 0.25, 0.14], HOT = [1, 0.55, 0.2], PALE = [0.95, 0.9, 0.78], BLUE = [0.6, 0.8, 1];
 const angDiff = (a, b) => { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
@@ -63,6 +64,10 @@ export class Combat {
     for (const a of this.actors) if (!a.keep) this.release(a.ent);
     for (const k of this.kegs) this.release(k.ent);
     this.actors = this.actors.filter((a) => a.keep);
+    const T = this.g.particles.trails;
+    for (const b of this.bullets) T.end(b.tr);
+    for (const s of this.sticks) T.end(s.tr);
+    for (const a of this.actors) if (a.tr) { a.tr.forEach((r) => T.end(r)); a.tr = null; }
     this.bullets = []; this.sticks = []; this.kegs = []; this.pickups = []; this.lines = [];
     this.hot = false;
   }
@@ -107,8 +112,11 @@ export class Combat {
     const x = a.x + c * 0.7, y = a.y + (a.k.mounted ? 2.2 : 1.38 * (a.k.scale || 1)), z = a.z - s * 0.7;
     let dx = tx - x, dy = ty - y, dz = tz - z;
     const l = Math.hypot(dx, dy, dz) || 1, err = o.err ?? 0.055, ang = Math.atan2(dz, dx) + (Math.random() - 0.5) * 2 * err + (o.off || 0), hd = Math.hypot(dx, dz), sp = o.speed || 34;
-    this.bullets.push({ x, y, z, vx: Math.cos(ang) * (hd / l) * sp, vy: (dy / l) * sp + (Math.random() - 0.5) * err * sp, vz: Math.sin(ang) * (hd / l) * sp, team: a.team, dmg: o.dmg || 2, life: 2.4, src: a });
+    const T = g.particles.trails, tr = T.start(a.team === 1 ? TRAIL.foeShot : TRAIL.allyShot);
+    T.push(tr, x, y, z);
+    this.bullets.push({ x, y, z, vx: Math.cos(ang) * (hd / l) * sp, vy: (dy / l) * sp + (Math.random() - 0.5) * err * sp, vz: Math.sin(ang) * (hd / l) * sp, team: a.team, dmg: o.dmg || 2, life: 2.4, src: a, tr });
     for (let i = 0; i < 4; i++) g.particles.emit(KIND.muzzle, x, y, z, Math.cos(ang) * (3 + i * 3), 0.5, Math.sin(ang) * (3 + i * 3), 0.07 + i * 0.015, 0.8);
+    T.burst(TRAIL.spoke, x, y, z, 6, 0.75);
     g.particles.emit(KIND.smoke, x, y, z, Math.cos(ang) * 1.5, 0.6, Math.sin(ang) * 1.5, 1.6 + Math.random(), 0.45);
     g.flash(x, y, z, 14, [3, 1.8, 0.7], 0.07);
     g.sfx('shot', Math.hypot(a.x - g.p.x, a.z - g.p.z));
@@ -183,7 +191,7 @@ export class Combat {
     let hot = false;
     this.lines.length = 0;
     for (const a of this.actors) {
-      if (a.dead) { this.dying(a, dt); continue; }
+      if (a.dead) { this.dying(a, dt); if (a.tr) this.streak(a); continue; }
       if (a.hitT > 0) a.hitT -= dt;
       if (a.bang > 0) a.bang -= dt;
       a.flinch = Math.max(0, (a.flinch || 0) - dt * 5);
@@ -195,6 +203,7 @@ export class Combat {
       if (a.react > 0) a.react -= dt;
       else this[a.k.ai](a, dt);
       this.animate(a, dt);
+      this.streak(a);
     }
     this.actors = this.actors.filter((a) => !a.gone);
     this.hot = hot;
@@ -218,12 +227,22 @@ export class Combat {
         }
         for (const k of this.kegs) if (b.life > 0 && Math.hypot(b.x - k.x, b.z - k.z) < 0.6 && b.y < k.y + 1.2) { this.popKeg(k, null); b.life = 0; }
       }
+      P.trails.push(b.tr, b.x, b.y, b.z);
+      if (b.life <= 0) P.trails.end(b.tr);
     }
     this.bullets = this.bullets.filter((b) => b.life > 0);
 
     // dynamite and kegs
     for (const s of this.sticks) {
-      if (s.fly > 0) { s.fly -= dt; if (s.fly <= 0) g.sfx('thud', Math.hypot(s.x - p.x, s.z - p.z)); continue; }
+      if (s.fly > 0) {
+        s.fly -= dt;
+        // the fuse draws the throw on the air
+        const [sx, sy, sz] = this.stickAt(s);
+        if (!s.tr) { s.tr = P.trails.start(TRAIL.fuse); P.trails.push(s.tr, s.sx, s.sy, s.sz); }
+        P.trails.push(s.tr, sx, sy + 0.25, sz);
+        if (s.fly <= 0) { P.trails.end(s.tr); g.sfx('thud', Math.hypot(s.x - p.x, s.z - p.z)); }
+        continue;
+      }
       s.fuse -= dt;
       if (Math.random() < dt * 30) P.emit(KIND.spark, s.x, s.y + 0.3, s.z, (Math.random() - 0.5) * 3, 2 + Math.random() * 2, (Math.random() - 0.5) * 3, 0.3, 0.8);
       if (s.fuse <= 0) {
@@ -285,6 +304,21 @@ export class Combat {
       this.place(a);
     }
     a.ent.hit = a.hitT > 0 ? 1 : 0;
+  }
+
+  // Speed drawn behind them: a coyote's spring, a rider's charge.
+  streak(a) {
+    const T = this.g.particles.trails, on = !a.dead && ((a.k.ai === 'beast' && a.state === 'lunge') || (a.k.ai === 'rider' && a.state === 'charge'));
+    if (on) {
+      if (!a.tr) a.tr = a.k.mounted ? [T.start(TRAIL.blur, { scale: 1.35 }), T.start(TRAIL.dust, { scale: 1.5 })] : [T.start(TRAIL.blur, { scale: 0.8 }), T.start(TRAIL.dust, { scale: 0.7 })];
+      const hi = a.k.mounted ? 1.45 : (a.k.h || 0.7) * 0.55;
+      T.push(a.tr[0], a.x, a.y + hi, a.z); T.push(a.tr[1], a.x, a.y + 0.12, a.z);
+    } else if (a.tr) { a.tr.forEach((r) => T.end(r)); a.tr = null; }
+  }
+  // where a thrown stick is in its flight
+  stickAt(s) {
+    const u = s.fly > 0 ? 1 - s.fly / s.T : 1;
+    return s.fly > 0 ? [lerp(s.sx, s.x, u), lerp(s.sy, s.y, u) + Math.sin(u * Math.PI) * 5, lerp(s.sz, s.z, u)] : [s.x, s.y + 0.3, s.z];
   }
 
   // ------------------------------------------------------------------ senses and legs
@@ -371,10 +405,10 @@ export class Combat {
     if (a.state === 'wind') {
       this.still(a); this.face(a, t.x, t.z);
       a.gesture = 'slash'; a.act = clamp(1 - a.t / 0.62, 0, 1);
-      if (!a.struck && a.t <= 0.2) { a.struck = 1; g.sfx('swish', d); if (d < 2.5 && Math.abs(angDiff(Math.atan2(-(t.z - a.z), t.x - a.x), a.yaw)) < 1.1) { if (t === g.p) g.hitPlayer(this.ri(2, 3), a); else this.damage(t, 2, {}); } }
+      if (!a.struck && a.t <= 0.2) { a.struck = 1; g.sfx('swish', d); g.swing(a, a.yaw, 'foeBlade', a.side || 1); if (d < 2.5 && Math.abs(angDiff(Math.atan2(-(t.z - a.z), t.x - a.x), a.yaw)) < 1.1) { if (t === g.p) g.hitPlayer(this.ri(2, 3), a); else this.damage(t, 2, {}); } }
       if (a.t <= 0) { a.state = 'rest'; a.t = 0.55; }
     } else if (a.state === 'rest') { this.still(a); if (a.t <= 0) a.state = 'chase'; }
-    else if (d < 2.0 && a.see) { a.state = 'wind'; a.t = 0.62; a.struck = 0; a.bang = 0.4; }
+    else if (d < 2.0 && a.see) { a.state = 'wind'; a.t = 0.62; a.struck = 0; a.bang = 0.4; a.side = Math.random() < 0.5 ? 1 : -1; }
     else this.go(a, dx, dz, a.k.speed, dt);
   }
   // shared by gunmen, deputies and the boss: keep a distance, sidestep, aim, shoot, reload
@@ -441,7 +475,8 @@ export class Combat {
       a.state = 'cycle'; a.t = 0; a.recoil = 1;
       g.sfx('rifle', a.d);
       g.flash(mx, my, mz, 18, [4, 2.4, 1], 0.08);
-      for (let s = 0; s < end; s += 0.8) g.particles.emit(KIND.tracer, mx + dir[0] * s, my + dir[1] * s, mz + dir[2] * s, 0, 0, 0, 0.1 + s * 0.004, 1.3);
+      g.particles.trails.line(TRAIL.rifle, mx + dir[0] * 0.8, my + dir[1] * 0.8, mz + dir[2] * 0.8, mx + dir[0] * end, my + dir[1] * end, mz + dir[2] * end, end / 300, { scale: 1.1 });
+      g.particles.trails.burst(TRAIL.spoke, mx, my, mz, 8, 1.1);
       // whoever stands on the line
       const p = g.p, px = p.x - mx, py = p.y + 1.1 - my, pz = p.z - mz, tt = px * dir[0] + py * dir[1] + pz * dir[2];
       const off = Math.hypot(px - dir[0] * tt, (py - dir[1] * tt) * 0.5, pz - dir[2] * tt);
@@ -520,6 +555,15 @@ export class Combat {
     else { a.burst = a.p2 ? 4 : 3; a.burstT = 0.25; a.cd = a.p2 ? 1.3 : 2.0; }
   }
 
+  // the last name your deeds earned you (they took the one you had)
+  title() {
+    const perks = this.g.S && this.g.S.perks;
+    if (!perks) return null;
+    const ids = Object.keys(perks).filter((k) => perks[k]);
+    for (let i = ids.length - 1; i >= 0; i--) { const d = DEEDS.find((x) => x.id === ids[i]); if (d) return d.name.toLowerCase(); }
+    return null;
+  }
+
   // ------------------------------------------------------------------ drawing the warnings
   draw(text, time) {
     const g = this.g, cam = g.engine.cam, eye = cam.eye, blink = Math.sin(time * 22) > 0;
@@ -535,8 +579,7 @@ export class Combat {
     }
     for (const s of this.sticks) {
       if (s.keg) continue;
-      const u = s.fly > 0 ? 1 - s.fly / s.T : 1;
-      const x = s.fly > 0 ? lerp(s.sx, s.x, u) : s.x, z = s.fly > 0 ? lerp(s.sz, s.z, u) : s.z, y = s.fly > 0 ? lerp(s.sy, s.y, u) + Math.sin(u * Math.PI) * 5 : s.y + 0.3;
+      const [x, y, z] = this.stickAt(s);
       text.glyph('!', x, y, z, Math.max(0.6, far(x, y, z) * 0.03), HOT, { emis: 1.5 });
       const left = Math.max(0, s.fuse + Math.max(0, s.fly)), hot = left < 0.5 && blink;
       for (let i = 0; i < 26; i++) { const a = (i / 26) * TAU + time * 0.8; const rx = s.x + Math.cos(a) * s.r, rz = s.z + Math.sin(a) * s.r; text.planar(i % 2 ? '!' : '*', [rx, g.land.heightAt(rx, rz) + 0.12, rz], [0, 1, 0], 0.9, hot ? PALE : RED, 1.2, false); }
@@ -545,12 +588,27 @@ export class Combat {
     for (const b of this.bullets) {
       const sz = Math.max(0.34, far(b.x, b.y, b.z) * 0.02), col = b.team === 1 ? [1, 0.5, 0.2] : BLUE;
       text.glyph('*', b.x, b.y, b.z, sz, col, { emis: 2 });
-      text.glyph('+', b.x - b.vx * 0.016, b.y - b.vy * 0.016, b.z - b.vz * 0.016, sz * 0.8, col, { emis: 1.2 });
-      text.glyph('.', b.x - b.vx * 0.034, b.y - b.vy * 0.034, b.z - b.vz * 0.034, sz * 0.8, col, { emis: 0.7 });
     }
     for (const k of this.pickups) {
       const y = g.land.heightAt(k.x, k.z) + 0.7 + Math.sin(time * 4 + k.x) * 0.15;
       text.glyph(k.k === 'money' ? '$' : k.k === 'dynamite' ? '!' : k.k === 'bandage' ? '+' : ':', k.x, y, k.z, 0.55, k.k === 'money' ? [1, 0.85, 0.3] : k.k === 'bandage' ? [0.6, 1, 0.6] : PALE, { emis: 1.1 });
+    }
+    // a knife man winding up: the arc he is about to cut, dotted in red, filling in as he draws back
+    for (const a of this.actors) {
+      if (a.dead || a.k.ai !== 'melee' || a.state !== 'wind' || a.struck) continue;
+      const f = g.swingPath(a, a.yaw, 'foeBlade', a.side || 1), k = clamp(1 - (a.t - 0.2) / 0.42, 0, 1), n = 13;
+      for (let i = 0; i <= n; i++) {
+        const u = i / n;
+        if (u > k * 1.15) break;
+        const [x, y, z] = f(u), hot = k > 0.75 && blink;
+        text.glyph(i === 0 ? '*' : i % 2 ? '.' : "'", x, y, z, Math.max(0.36, far(x, y, z) * 0.024), hot ? PALE : RED, { emis: 0.6 + k * 1.2 });
+      }
+    }
+    // what you have become, written small over your head
+    const p = g.p, name = this.title();
+    if (name && !p.dead && !g.busy) {
+      const top = p.y + (p.mounted ? 3.05 : 2.2), d = far(p.x, top, p.z);
+      text.line(name, p.x, top, p.z, clamp(d * 0.015, 0.2, 0.5), [0.62, 0.56, 0.44], { pull: 1 });
     }
     const tg = g.target;
     for (const a of this.actors) {
