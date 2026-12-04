@@ -130,7 +130,20 @@ carries a container set-up for Railway:
     signboards, a mission with a bell.
 18. **You can always be seen.** Whatever stands between the camera and you is cut open in a soft
     hole round you, its edge set in smaller type.
-19. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
+19. **Rows wrap the form.** Some things are not glyphs on a lattice but rows laid along their own
+    curvature, evenly spaced on the surface so they crowd toward the silhouette: tipi covers ring
+    up the cone with their painted bands as rows, saguaros stand in ribs with spine tufts, hat
+    crowns spiral to the top, barrels are staves and hoops, Crowe's duster hangs in its folds.
+    Each row glyph turns with the surface: face-on `S 8 o`, curving away `( ) 3 c`, along the edge
+    `- |`.
+20. **Metals have their own type.** Iron `#%:`, blued steel `@%.`, brass `&o,`, silver `$s.`,
+    gold `8o.`. Each gun is sculpted in them; the first time you are given one it turns alone on
+    black under a single warm light, and the ARMOURY in the ledger shows what you do not own yet
+    as bare line art.
+21. **Motion is drawn.** Blows, shots, charges, lunges, a roll and a thrown fuse leave ribbons of
+    glyphs along their real paths that taper and cool from the head; the air carries drifting
+    clusters (`o*o`, `. * .`) of seed down, dandelion clocks, ash and night motes.
+22. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
     their own glyphs, short-lived lights for muzzle flashes and blasts, tracers, shock rings,
     camera shake, a slow-motion sepia beat on the last kill of a fight.
 

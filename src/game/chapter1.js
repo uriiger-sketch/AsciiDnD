@@ -45,7 +45,7 @@ export function chapter1(g) {
   npc({ id: 'hollis', name: 'HOLLIS REED', x: -52, z: 7.4, yaw: NORTH, look: { hat: 'bowler', hatCol: 0x4a3a2a, shirt: 0xb89a50, apron: 0xd8d0c0, pants: 0x4a4038 } });
   npc({ id: 'doc', name: 'DOC AVERY', x: -3, z: 7.4, yaw: NORTH, look: { shirt: 0xe8e4da, coat: 0x2e2e36, pants: 0x2e2e36, hair: 0xc8c4bc, skin: 0xd0a888 } });
   npc({ id: 'heron', name: 'GREY HERON', x: TIPIS[0] + 3.2, z: TIPIS[1] + 2.4, yaw: WEST, show: () => S().stage >= 13, look: { shirt: 0xb08a58, pants: 0x8a6a48, hair: 0xa8a8a8, skin: 0x9a6648, bandana: 0x2f7f7a } });
-  npc({ id: 'runner', name: 'DAWN RUNNER', x: TIPIS[0] - 3.4, z: TIPIS[1] + 3.0, yaw: EAST, show: () => S().stage >= 13, look: { shirt: 0xc9a060, pants: 0x7a5a3c, hair: 0x14100e, skin: 0x9a6648, bandana: 0xc98a2e, rifle: 1 } });
+  npc({ id: 'runner', name: 'DAWN RUNNER', x: TIPIS[0] - 3.4, z: TIPIS[1] + 3.0, yaw: EAST, show: () => S().stage >= 13, look: { shirt: 0xc9a060, pants: 0x7a5a3c, hair: 0x14100e, skin: 0x9a6648, bandana: 0xc98a2e, rifle: 1, bandolier: 1 } });
 
   const money = (n) => { g.give('money', n); g.sfx('pick'); };
   const item = (label, price, key, note) => ({ label, key, note: note ? `$${price}  ${note}` : `$${price}`, ok: S().money >= price, lack: S().money >= price ? null : '$' + price, price });
