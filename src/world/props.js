@@ -140,17 +140,26 @@ export function tipi(seed) {
   const r = rng(seed), s = new Sculpt();
   const H = 5.2 + r() * 0.8, R = 2.2 + r() * 0.4;
   const bandA = [COL.red, COL.ochre, COL.teal][(r() * 3) | 0], bandB = [COL.black, COL.red, COL.ochre][(r() * 3) | 0];
+  const door = (x, y, z) => y < 1.9 && Math.abs(Math.atan2(z, x) - Math.PI / 2) < 0.2 + (1.9 - y) * 0.06; // the flap faces +z
   const color = (x, y, z) => {
-    const ang = Math.atan2(z, x);
-    if (y < 1.9 && Math.abs(ang - Math.PI / 2) < 0.2 + (1.9 - y) * 0.06) return COL.black; // door flap, facing +z
-    if (y < 0.55) return bandA;
-    const zig = Math.abs(((ang * 7) / TAU * 2) % 2 + 2) % 2 - 1;
-    if (y > 1.25 + Math.abs(zig) * 0.5 && y < 1.5 + Math.abs(zig) * 0.5) return bandB;
+    if (door(x, y, z)) return COL.black;
     if (y > H * 0.78) return [COL.hide[0] * 0.3, COL.hide[1] * 0.26, COL.hide[2] * 0.22]; // smoke stain
-    if (y > H * 0.7 && y < H * 0.73) return bandA;
     return COL.hide;
   };
-  s.cone([0, 0, 0], [0, H, 0], R, 0.14, { color, ramp: RAMP.HIDE, flags: SOLID, k: 0 });
+  // the cover is quiet stipple inside a stroked outline, so the painted bands carry it
+  s.cone([0, 0, 0], [0, H, 0], R, 0.14, { color, ramp: RAMP.TOWN_PLASTER, flags: SOLID, k: 0 });
+  // painted bands, written in the glyphs of what they show: hills along the ground, a zigzag
+  // between two rules round the middle, a ring of stars under the smoke flaps
+  const slope = H / Math.hypot(H, R - 0.14);
+  const band = (y0, y1, glyph, col) => s._add({
+    d: (x, y, z) => {
+      const rad = R + ((0.14 - R) * y) / H, d = (Math.hypot(x, z) - rad) * slope - 0.04;
+      return Math.max(d, Math.abs(y - (y0 + y1) / 2) - (y1 - y0) / 2, door(x, y, z) ? 0.3 : -1);
+    },
+  }, { color: col, glyph, flags: FLAG.CONTOUR, k: 0 }, [-R - 0.1, y0, -R - 0.1, R + 0.1, y1, R + 0.1]);
+  band(0, 0.48, G('^'), bandA);
+  band(1.14, 1.8, (x, y) => G(y > 1.33 && y < 1.6 ? 'V' : '='), bandB);
+  band(H * 0.66, H * 0.71, G('o'), bandA);
   for (let i = 0; i < 7; i++) {
     const a = (i / 7) * TAU + r(), l = 0.7 + r() * 0.5;
     s.capsule([Math.cos(a) * 0.12, H - 0.35, Math.sin(a) * 0.12], [-Math.cos(a) * l * 0.55, H + l, -Math.sin(a) * l * 0.55], 0.09,
