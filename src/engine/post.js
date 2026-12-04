@@ -45,24 +45,27 @@ const RAYS_FS = `#version 300 es
 precision highp float;
 uniform sampler2D u_tex0, u_tex3;
 uniform vec2 u_sunUV;
-uniform float u_amount;
+uniform float u_amount, u_srcGain;
 in vec2 v_uv; out vec4 o;
 void main(){
   vec2 d = (u_sunUV - v_uv);
   float dist = length(d);
-  vec2 stepv = d / 28.0 * min(1.0, 0.75 / max(dist, 1e-3));
+  vec2 stepv = d / 32.0 * min(1.0, 0.75 / max(dist, 1e-3));
   vec3 acc = vec3(0.0);
   vec2 uv = v_uv;
   float w = 1.0, ws = 0.0;
-  float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  // interleaved gradient noise: an even jitter that a light blur hides completely
+  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   uv += stepv * jit;
-  for (int i = 0; i < 28; i++) {
+  for (int i = 0; i < 32; i++) {
     float z = texture(u_tex3, uv).r;
-    vec3 c = texture(u_tex0, uv).rgb;
+    // the source is the blurred bright light (a bloom level), so single glyphs in the sky
+    // do not each cast their own little spoke
+    vec3 c = texture(u_tex0, uv).rgb * u_srcGain;
     float sky = step(0.999999, z);
     acc += c * sky * w * smoothstep(0.4, 2.5, max(c.r, max(c.g, c.b)));
     ws += w;
-    w *= 0.965;
+    w *= 0.97;
     uv += stepv;
   }
   o = vec4(acc / ws * u_amount, 1.0);
@@ -127,7 +130,10 @@ void main(){
   c.r = texture(u_tex0, uv + dc * r2 * 0.003).r;
   c.b = texture(u_tex0, uv - dc * r2 * 0.003).b;
   c = max(c, contour());
-  c += texture(u_tex1, uv).rgb * u_grade.x + texture(u_tex2, uv).rgb * u_grade.y;
+  vec2 rt = 1.0 / vec2(textureSize(u_tex2, 0));
+  vec3 shafts = (texture(u_tex2, uv).rgb * 2.0 + texture(u_tex2, uv + rt * vec2(0.9, 0.5)).rgb + texture(u_tex2, uv - rt * vec2(0.9, 0.5)).rgb
+               + texture(u_tex2, uv + rt * vec2(-0.5, 0.9)).rgb + texture(u_tex2, uv - rt * vec2(-0.5, 0.9)).rgb) / 6.0;
+  c += texture(u_tex1, uv).rgb * u_grade.x + shafts * u_grade.y;
   c = aces(c * 1.05);
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // night: what the moon lights goes blue and quiet; firelight keeps its colour
@@ -232,9 +238,11 @@ export class Post {
     if (useRays) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.rayT.fb);
       gl.viewport(0, 0, this.rayT.w, this.rayT.h);
-      bindTex(gl, UNIT.u_tex0, this.scene.color);
+      // the light the shafts carry: a blurred bloom level if there is one, else the scene itself
+      const src = useBloom && mips.length > 2 ? mips[1] : this.scene;
+      bindTex(gl, UNIT.u_tex0, src.color);
       bindTex(gl, UNIT.u_tex3, this.scene.depth);
-      this.rays.use().f2('u_sunUV', sunUV[0], sunUV[1]).f1('u_amount', sunStrength);
+      this.rays.use().f2('u_sunUV', sunUV[0], sunUV[1]).f1('u_amount', sunStrength).f1('u_srcGain', src === this.scene ? 1 : 0.6);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

@@ -328,7 +328,7 @@ void main(){
     p.y = gh + 1.0 + band * (3.0 + 5.0 * u_a.y) + h2.z * 1.5;
     float d = distance(p, u_camPos.xyz);
     float fog = fogAmount(p);
-    float vis = smoothstep(28.0, 70.0, d) * (1.0 - smoothstep(0.55, 0.9, fog)) * (0.4 + fog);
+    float vis = smoothstep(45.0, 120.0, d) * (1.0 - smoothstep(0.55, 0.9, fog)) * (0.3 + fog);
     if (vis < 0.02) { gl_Position = CULL; return; }
     vec3 side = normalize(vec3(-u_wind.y, 0.0, u_wind.x) + vec3(u_camRight.x, 0.0, u_camRight.z) * 1.6);
     float L = (4.0 + 10.0 * h2.x) * (1.0 + d * 0.012);
@@ -339,7 +339,7 @@ void main(){
     float sh; vec3 irr = irradiance(p, vec3(0.0, 1.0, 0.0), 1.0, sh);
     vec3 v = normalize(p - u_camPos.xyz);
     vec3 lit = vec3(0.78, 0.8, 0.86) * irr * EXPOSURE * 0.55;
-    v_ink = mix(lit, fogTint(v) * 1.05, fog * 0.7) * (vis * u_a.x);
+    v_ink = mix(lit, fogTint(v) * 1.05, 0.35 + fog * 0.5) * (vis * u_a.x);
     v_fx = glyphFx(min(len, u_lod.w * 2.2 / (ASPECT * 0.45)));
   } else {
     // mist boiling up where the water lands, with sparkles
@@ -382,7 +382,7 @@ export class Weather {
     // mist lies in the valleys at dawn and dusk, all day in mist and dust, a little at night
     const w = engine.atmo.w, low = Math.max(0, 1 - Math.abs(e.sunElev - 0.04) / 0.16);
     const mist = Math.min(1, Math.max(0, (w.fog - 1.2) / 6) + low * 0.55 + e.night * 0.25 + w.wet * 0.3);
-    this._draw(6, 2600, mist, [Math.min(1, 0.35 + mist * 0.5), w.dust, 0, 0]);
+    this._draw(6, 2600, mist, [Math.min(1, 0.25 + mist * 0.45), w.dust, 0, 0]);
     if (this.falls) {
       const f = this.falls;
       this._draw(4, 9000, 1, [f.x, f.y, f.z, f.width], [f.dir[0], f.bottom, f.dir[1], 0]);
