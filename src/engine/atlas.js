@@ -69,6 +69,16 @@ export const RAMP_CHARS = {
   METAL_BRASS: ' ,o&', // brass and bronze: Winchester receivers, cartridges, the mission bell
   METAL_SILVER: ' .s$', // silver: the sheriff's star, conchos, spurs
   METAL_GOLD: ' .o8', // gold: coins, a watch, Crowe's teeth
+  // Rows wrapped round a form (sculpt.js rows). WRAP_SHELL is a grain family like FIG_C*: brass
+  // cartridges standing in a bandolier. The others are wrap families, five ramps each, picked by
+  // how the surface is seen: face on (F), a row curving away out of sight on the left (L) or the
+  // right (R), a row lying along the edge across the screen (H) or up it (V).
+  WRAP_SHELL_H: ' .-=', WRAP_SHELL_D: ' ./', WRAP_SHELL_V: " .!|", WRAP_SHELL_B: ' .\\', WRAP_SHELL_E: ' .o0',
+  WRAP_BRAID_F: ' .,cosS8', WRAP_BRAID_L: ' .,(C', WRAP_BRAID_R: ' .,)3', WRAP_BRAID_H: ' ._~', WRAP_BRAID_V: " .:|", // plait, rope, mail
+  WRAP_LINE_F: ' -=', WRAP_LINE_L: ' .,(', WRAP_LINE_R: ' .,)', WRAP_LINE_H: ' ._-', WRAP_LINE_V: " .:|", // hide, felt, hoops, bands
+  WRAP_RIB_F: ' :|', WRAP_RIB_L: ' .,(', WRAP_RIB_R: ' .,)', WRAP_RIB_H: ' .-=', WRAP_RIB_V: " .:|", // ribs, staves, folds
+  WRAP_DISC_F: ' .oO@', WRAP_DISC_L: ' .(0', WRAP_DISC_R: ' .)0', WRAP_DISC_H: ' .-o', WRAP_DISC_V: ' .|0', // conchos, studs
+  WRAP_FOLD_F: ' |', WRAP_FOLD_L: ' (', WRAP_FOLD_R: ' )', WRAP_FOLD_H: ' -', WRAP_FOLD_V: ' |', // folds of dark cloth: a line at any light
 };
 export const RAMP = {};
 Object.keys(RAMP_CHARS).forEach((k, i) => (RAMP[k] = i));
