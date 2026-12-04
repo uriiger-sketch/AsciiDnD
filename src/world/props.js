@@ -105,7 +105,7 @@ export function rock(seed, size = 1) {
 
 export function deadTree(seed) {
   const r = rng(seed), s = new Sculpt();
-  const m = { color: COL.deadwood, ramp: RAMP.WOOD, flags: SOLID, k: 0.08 };
+  const m = { color: COL.deadwood, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0.08 };
   const H = 2.8 + r() * 1.6;
   s.cone([0, 0, 0], [0.25 * (r() - 0.5), H, 0.25 * (r() - 0.5)], 0.2, 0.1, m);
   const nb = 3 + ((r() * 3) | 0);
@@ -120,7 +120,7 @@ export function deadTree(seed) {
 
 export function cottonwood(seed) {
   const r = rng(seed), s = new Sculpt();
-  const bark = { color: COL.bark, ramp: RAMP.WOOD, flags: SOLID, k: 0.15 };
+  const bark = { color: COL.bark, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0.15 };
   const H = 3.6 + r() * 1.8;
   s.cone([0, 0, 0], [0.3 * (r() - 0.5), H, 0.3 * (r() - 0.5)], 0.42, 0.26, bark);
   const gold = r() < 0.35;
@@ -140,29 +140,37 @@ export function tipi(seed) {
   const r = rng(seed), s = new Sculpt();
   const H = 5.2 + r() * 0.8, R = 2.2 + r() * 0.4;
   const bandA = [COL.red, COL.ochre, COL.teal][(r() * 3) | 0], bandB = [COL.black, COL.red, COL.ochre][(r() * 3) | 0];
+  const door = (x, y, z) => y < 1.9 && Math.abs(Math.atan2(z, x) - Math.PI / 2) < 0.2 + (1.9 - y) * 0.06; // the flap faces +z
   const color = (x, y, z) => {
-    const ang = Math.atan2(z, x);
-    if (y < 1.9 && Math.abs(ang - Math.PI / 2) < 0.2 + (1.9 - y) * 0.06) return COL.black; // door flap, facing +z
-    if (y < 0.55) return bandA;
-    const zig = Math.abs(((ang * 7) / TAU * 2) % 2 + 2) % 2 - 1;
-    if (y > 1.25 + Math.abs(zig) * 0.5 && y < 1.5 + Math.abs(zig) * 0.5) return bandB;
+    if (door(x, y, z)) return COL.black;
     if (y > H * 0.78) return [COL.hide[0] * 0.3, COL.hide[1] * 0.26, COL.hide[2] * 0.22]; // smoke stain
-    if (y > H * 0.7 && y < H * 0.73) return bandA;
     return COL.hide;
   };
-  s.cone([0, 0, 0], [0, H, 0], R, 0.14, { color, ramp: RAMP.HIDE, flags: SOLID, k: 0 });
+  // the cover is quiet stipple inside a stroked outline, so the painted bands carry it
+  s.cone([0, 0, 0], [0, H, 0], R, 0.14, { color, ramp: RAMP.TOWN_PLASTER, flags: SOLID, k: 0 });
+  // painted bands, written in the glyphs of what they show: hills along the ground, a zigzag
+  // between two rules round the middle, a ring of stars under the smoke flaps
+  const slope = H / Math.hypot(H, R - 0.14);
+  const band = (y0, y1, glyph, col) => s._add({
+    d: (x, y, z) => {
+      const rad = R + ((0.14 - R) * y) / H, d = (Math.hypot(x, z) - rad) * slope - 0.04;
+      return Math.max(d, Math.abs(y - (y0 + y1) / 2) - (y1 - y0) / 2, door(x, y, z) ? 0.3 : -1);
+    },
+  }, { color: col, glyph, flags: FLAG.CONTOUR, k: 0 }, [-R - 0.1, y0, -R - 0.1, R + 0.1, y1, R + 0.1]);
+  band(0, 0.48, G('^'), bandA);
+  band(1.14, 1.8, (x, y) => G(y > 1.33 && y < 1.6 ? 'V' : '='), bandB);
+  band(H * 0.66, H * 0.71, G('o'), bandA);
   for (let i = 0; i < 7; i++) {
     const a = (i / 7) * TAU + r(), l = 0.7 + r() * 0.5;
     s.capsule([Math.cos(a) * 0.12, H - 0.35, Math.sin(a) * 0.12], [-Math.cos(a) * l * 0.55, H + l, -Math.sin(a) * l * 0.55], 0.09,
-      { color: COL.woodDark, ramp: RAMP.WOOD, flags: SOLID, k: 0 });
+      { color: COL.woodDark, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 });
   }
   return s.bake({ res: 0.15, clipY: 0.03, seed });
 }
 
 export function waterTower() {
   const s = new Sculpt();
-  const wood = { color: COL.wood, ramp: RAMP.WOOD, flags: SOLID, k: 0.04 };
-  const dark = { color: COL.woodDark, ramp: RAMP.WOOD, flags: SOLID, k: 0.04 };
+  const dark = { color: COL.woodDark, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0.04 };
   const L = 2.0, T = 1.45, H = 6.2;
   for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
     s.cone([sx * L, 0, sz * L], [sx * T, H, sz * T], 0.16, 0.13, dark);
@@ -174,17 +182,18 @@ export function waterTower() {
   }
   s.capsule([-L * 0.95, 0.4, L * 0.95], [T * 0.97, 4.2, T * 0.97], 0.09, dark);
   s.capsule([L * 0.95, 0.4, -L * 0.95], [-T * 0.97, 4.2, -T * 0.97], 0.09, dark);
-  s.box([0, H + 0.12, 0], [T + 0.5, 0.12, T + 0.5], 0.04, dark);
-  const band = (x, y) => (Math.abs(((y - H) % 0.9) - 0.45) < 0.07 ? COL.iron : COL.wood);
-  s.cylinder([0, H + 0.24, 0], [0, H + 3.3, 0], 2.05, { color: band, ramp: RAMP.WOOD, flags: SOLID, k: 0 });
-  s.cone([0, H + 3.3, 0], [0, H + 4.5, 0], 2.25, 0.1, { color: COL.woodDark, ramp: RAMP.SHINGLE, flags: SOLID, k: 0 });
+  s.box([0, H + 0.12, 0], [T + 0.5, 0.12, T + 0.5], 0.04, { ...dark, ramp: RAMP.TOWN_LAP });
+  // a tank of upright staves bound with iron hoops
+  s.cylinder([0, H + 0.24, 0], [0, H + 3.3, 0], 2.05, { color: COL.wood, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 });
+  for (const y of [0.75, 1.65, 2.55]) s.cylinder([0, H + y - 0.08, 0], [0, H + y + 0.08, 0], 2.12, { color: COL.iron, ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0 });
+  s.cone([0, H + 3.3, 0], [0, H + 4.5, 0], 2.25, 0.1, { color: COL.woodDark, ramp: RAMP.TOWN_COURSE, flags: SOLID, k: 0 });
   s.capsule([2.0, H + 0.6, 0], [3.4, H - 0.6, 0], 0.09, { color: COL.iron, ramp: RAMP.METAL, flags: SOLID, k: 0 });
   return s.bake({ res: 0.15, clipY: 0.03, seed: 5 });
 }
 
 export function windmill() {
   const s = new Sculpt();
-  const m = { color: COL.woodPale, ramp: RAMP.WOOD, flags: SOLID, k: 0.02 };
+  const m = { color: COL.woodPale, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0.02 };
   const H = 9, L = 1.5, T = 0.3;
   for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) s.cone([sx * L, 0, sz * L], [sx * T, H, sz * T], 0.09, 0.07, m);
   for (let y = 1.5; y < H; y += 1.9) {
@@ -217,23 +226,54 @@ export function windmillFan() {
   return s.bake({ res: 0.085, seed: 11 });
 }
 
+// A barrel: upright staves (vertical grain) bound by iron hoops (horizontal rules), a lid on top.
+// The hoops sit on whole rows of the bake (rows are 0.18 apart), so each one is a clean line.
 export function barrel() {
   const s = new Sculpt();
-  const band = (x, y) => (Math.abs(y - 0.25) < 0.05 || Math.abs(y - 0.75) < 0.05 ? COL.iron : COL.wood);
-  s.cylinder([0, 0, 0], [0, 1.0, 0], 0.36, { color: band, ramp: RAMP.WOOD, flags: SOLID, k: 0 });
+  s.cylinder([0, 0, 0], [0, 0.96, 0], 0.36, { color: COL.wood, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 });
+  s.cylinder([0, 0.36, 0], [0, 0.54, 0], 0.385, { color: COL.wood, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0.06 }); // the belly
+  for (const y of [0.27, 0.81]) s.cylinder([0, y - 0.07, 0], [0, y + 0.07, 0], 0.378, { color: COL.iron, ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0 });
+  s.cylinder([0, 0.94, 0], [0, 1.0, 0], 0.31, { color: COL.woodDark, ramp: RAMP.TOWN_LAP, flags: FLAG.RAMP, k: 0 });
   return s.bake({ res: 0.12, clipY: 0.02, seed: 3 });
 }
 
+// A slatted crate: boards laid in rules, a darker frame at the edges.
 export function crate() {
   const s = new Sculpt();
-  s.box([0, 0.4, 0], [0.42, 0.4, 0.42], 0.03, { color: COL.woodPale, ramp: RAMP.WOOD, flags: SOLID, k: 0 });
+  s.box([0, 0.4, 0], [0.42, 0.4, 0.42], 0.03, { color: COL.woodPale, ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0 });
+  for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) s.box([x * 0.4, 0.4, z * 0.4], [0.06, 0.41, 0.06], 0.01, { color: COL.wood, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 });
   return s.bake({ res: 0.13, clipY: 0.02, seed: 4 });
+}
+
+// A horse trough: plank sides, water standing in it.
+export function trough() {
+  const s = new Sculpt();
+  const wood = { color: COL.wood, ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0 };
+  s.box([0, 0.34, 0.33], [1.05, 0.26, 0.05], 0.01, wood);
+  s.box([0, 0.34, -0.33], [1.05, 0.26, 0.05], 0.01, wood);
+  s.box([1.02, 0.34, 0], [0.05, 0.26, 0.36], 0.01, wood);
+  s.box([-1.02, 0.34, 0], [0.05, 0.26, 0.36], 0.01, wood);
+  s.box([0, 0.12, 0], [1.0, 0.06, 0.3], 0.01, wood);
+  for (const x of [-0.85, 0.85]) s.box([x, 0.08, 0], [0.08, 0.08, 0.4], 0.01, { ...wood, color: COL.woodDark, ramp: RAMP.TOWN_GRAIN });
+  s.box([0, 0.5, 0], [0.97, 0.03, 0.28], 0.01, { color: srgb(0x5f86a0), glyph: G('~'), flags: 0, k: 0 });
+  return s.bake({ res: 0.11, clipY: 0.02, seed: 12 });
+}
+
+// A plank bench for a porch.
+export function bench() {
+  const s = new Sculpt();
+  const wood = { color: COL.woodPale, ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0 };
+  s.box([0, 0.46, 0], [0.95, 0.04, 0.2], 0.01, wood);
+  for (const x of [-0.8, 0.8]) s.box([x, 0.22, 0], [0.05, 0.22, 0.17], 0.01, { ...wood, color: COL.wood, ramp: RAMP.TOWN_GRAIN });
+  s.box([0, 0.85, -0.2], [0.95, 0.06, 0.03], 0.01, wood);
+  for (const x of [-0.8, 0.8]) s.box([x, 0.66, -0.2], [0.04, 0.2, 0.03], 0.01, { ...wood, color: COL.wood, ramp: RAMP.TOWN_GRAIN });
+  return s.bake({ res: 0.1, clipY: 0.02, seed: 13 });
 }
 
 export function wagon() {
   const s = new Sculpt();
-  const wood = { color: COL.wood, ramp: RAMP.WOOD, flags: SOLID, k: 0.02 };
-  const dark = { color: COL.woodDark, ramp: RAMP.WOOD, flags: SOLID, k: 0 };
+  const wood = { color: COL.wood, ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0.02 };
+  const dark = { color: COL.woodDark, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 };
   s.box([0, 1.25, 0], [1.9, 0.32, 0.72], 0.04, wood);
   for (const [x, rr] of [[1.25, 0.62], [-1.25, 0.72]]) {
     for (const z of [0.86, -0.86]) {
@@ -256,20 +296,22 @@ export function wagon() {
 
 export function well() {
   const s = new Sculpt();
-  const stone = { color: srgb(0x9d9285), ramp: RAMP.ROCK, flags: SOLID, k: 0.06 };
-  const wood = { color: COL.woodDark, ramp: RAMP.WOOD, flags: SOLID, k: 0.02 };
+  const stone = { color: srgb(0x9d9285), ramp: RAMP.TOWN_STONE, flags: SOLID, k: 0.06 };
+  const wood = { color: COL.woodDark, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0.02 };
   for (const y of [0.2, 0.52, 0.84]) s.torus([0, y, 0], [0, 1, 0], 0.95, 0.2, stone);
   for (const x of [-1.08, 1.08]) s.capsule([x, 0, 0], [x, 2.55, 0], 0.1, wood);
-  s.capsule([-1.3, 2.55, 0], [1.3, 2.55, 0], 0.1, wood);
-  s.box([0, 2.9, 0], [1.5, 0.09, 0.8], 0.03, { color: COL.woodDark, ramp: RAMP.SHINGLE, flags: SOLID, k: 0 });
-  s.cylinder([0, 1.3, 0], [0, 1.66, 0], 0.2, { color: COL.wood, ramp: RAMP.WOOD, flags: SOLID, k: 0 });
-  s.capsule([0, 1.66, 0], [0, 2.5, 0], 0.07, { color: COL.woodPale, ramp: RAMP.HIDE, flags: SOLID, k: 0 });
+  s.capsule([-1.3, 2.55, 0], [1.3, 2.55, 0], 0.1, { ...wood, ramp: RAMP.TOWN_LAP });
+  s.box([0, 2.9, 0], [1.5, 0.09, 0.8], 0.03, { color: COL.woodDark, ramp: RAMP.TOWN_COURSE, flags: SOLID, k: 0 });
+  s.cylinder([0, 1.3, 0], [0, 1.66, 0], 0.2, { color: COL.wood, ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0 });
+  s.capsule([0, 1.66, 0], [0, 2.5, 0], 0.07, { color: COL.woodPale, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 });
   return s.bake({ res: 0.1, clipY: 0.02, seed: 21 });
 }
 
+// A bale of straw: stalks of grain, two cords round it.
 export function hayBale(seed = 1) {
   const s = new Sculpt();
-  s.box([0, 0.32, 0], [0.62, 0.32, 0.34], 0.08, { color: srgb(0xcbab52), ramp: RAMP.HIDE, flags: SOLID, k: 0 });
+  s.box([0, 0.32, 0], [0.62, 0.32, 0.34], 0.08, { color: srgb(0xcbab52), ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 });
+  for (const x of [-0.3, 0.3]) s.box([x, 0.32, 0], [0.05, 0.335, 0.355], 0.04, { color: srgb(0x8a6a3a), ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0 });
   return s.bake({ res: 0.12, clipY: 0.02, seed });
 }
 
@@ -282,7 +324,7 @@ export function sack(seed = 1) {
 export function anvil() {
   const s = new Sculpt();
   const iron = { color: COL.iron, ramp: RAMP.METAL, flags: SOLID, k: 0.03 };
-  s.box([0, 0.3, 0], [0.22, 0.3, 0.2], 0.03, { color: COL.woodDark, ramp: RAMP.WOOD, flags: SOLID, k: 0 });
+  s.box([0, 0.3, 0], [0.22, 0.3, 0.2], 0.03, { color: COL.woodDark, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 });
   s.box([0, 0.72, 0], [0.36, 0.13, 0.15], 0.03, iron);
   s.cone([0.36, 0.74, 0], [0.62, 0.78, 0], 0.11, 0.06, iron);
   return s.bake({ res: 0.085, clipY: 0.02, seed: 8 });
