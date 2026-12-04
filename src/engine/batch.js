@@ -20,6 +20,7 @@ export const FLAG = {
   SWAY: 16, // moves with the wind, weighted by a_nrm.w
   TWO_SIDED: 32, // never culled by facing (foliage, cloth, wires)
   UNLIT: 64,
+  GRAIN: 128, // a_info.x is a grain family (five ramps); a_aux.yzw the direction the grain runs
 };
 export const STRIDE = 32;
 export const MAX_BONES = 28;
@@ -54,6 +55,11 @@ export class GlyphBuffer {
   }
   // Tag the most recently pushed glyph with a text level class.
   cls(c) { this.u8[(this.count - 1) * STRIDE + 28] = c; }
+  // Give the most recently pushed glyph a grain: the unit direction its material runs in.
+  grain(tx, ty, tz) {
+    const o = (this.count - 1) * STRIDE, u = this.u8;
+    u[o + 29] = Math.round((tx * 0.5 + 0.5) * 255); u[o + 30] = Math.round((ty * 0.5 + 0.5) * 255); u[o + 31] = Math.round((tz * 0.5 + 0.5) * 255);
+  }
   // Append another buffer, transformed: position, yaw about Y, uniform scale, colour tint.
   append(src, x, y, z, yaw = 0, scale = 1, tint = null) {
     const n = src.count;
@@ -74,6 +80,10 @@ export class GlyphBuffer {
       i8[o + 20] = nx * c + nz * s; i8[o + 21] = si[so + 21]; i8[o + 22] = -nx * s + nz * c; i8[o + 23] = si[so + 23];
       u[o + 24] = su[so + 24]; u[o + 25] = su[so + 25]; u[o + 26] = su[so + 26]; u[o + 27] = su[so + 27];
       u[o + 28] = su[so + 28]; u[o + 29] = su[so + 29]; u[o + 30] = su[so + 30]; u[o + 31] = su[so + 31];
+      if (su[so + 25] & FLAG.GRAIN) {
+        const tx = su[so + 29] / 127.5 - 1, tz = su[so + 31] / 127.5 - 1;
+        u[o + 29] = Math.round(((tx * c + tz * s) * 0.5 + 0.5) * 255); u[o + 31] = Math.round(((-tx * s + tz * c) * 0.5 + 0.5) * 255);
+      }
     }
     this.count += n;
   }
@@ -95,7 +105,7 @@ uniform vec3 u_tone;                    // added to 1: recolours a shared templa
 uniform mat4 u_bones[${MAX_BONES}];
 #endif
 #ifndef OCCLUDER
-out vec2 v_uv; flat out vec4 v_gl; flat out vec3 v_ink; flat out vec3 v_bg; flat out vec2 v_fx;
+out vec2 v_uv; flat out vec4 v_gl; flat out vec3 v_ink; flat out vec3 v_bg; flat out vec2 v_fx; flat out float v_bare;
 #else
 flat out float v_y;
 #endif
@@ -154,28 +164,92 @@ void main(){
   vec3 alb = a_color.rgb * a_color.rgb * max(vec3(0.0), 1.0 + u_tone);
   vec3 lit = alb * irr * EXPOSURE;
   lit += alb * u_fill;
-  if (u_fx.x > 0.0) lit += (u_sunColor.rgb * (u_sunDir.w * 0.55 * sh) + u_ambSky.rgb * 0.9) * (pow(1.0 - abs(dot(N, v)), 2.4) * u_fx.x * EXPOSURE);
-  lit = mix(lit, vec3(2.4, 2.1, 1.7), u_fx.y);
-  lit += vec3(2.2, 1.0, 0.3) * (u_fx.z * (1.0 - u_fx.z) * 2.0);
-  if ((flags & 64u) != 0u) lit = alb;
+  vec3 rimC = vec3(0.0);
+  if (u_fx.x > 0.0) {
+    rimC = u_sunColor.rgb * (u_sunDir.w * 0.55 * sh) + u_ambSky.rgb * 0.9;
+#ifdef BONES
+    rimC = mix(vec3(luma(rimC)), rimC, 0.4) * vec3(1.1, 1.0, 0.86); // a pale warm edge light, not a blue one
+#endif
+    rimC *= pow(1.0 - abs(dot(N, v)), 2.4) * u_fx.x * EXPOSURE;
+  }
+  // body: the light the figure's own surface holds (its card); lit adds the rim (its ink)
+#ifdef BONES
+  // A figure's card is lit like a printed poster: flat colour, with the sun's terminator a clean
+  // step. The smooth light stays in the ink, so the glyphs do the modelling.
+  float ndl0 = dot(Nl, u_sunDir.xyz), wr = soft ? 0.5 : 0.12;
+  vec3 sunL = u_sunColor.rgb * (u_sunDir.w * sh);
+  vec3 body = alb * (irr - sunL * max((ndl0 + wr) / (1.0 + wr), 0.0) + sunL * (0.85 * smoothstep(-0.04, 0.16, ndl0))) * EXPOSURE + alb * u_fill;
+#else
+  vec3 body = lit;
+#endif
+  lit += rimC;
+#ifdef BONES
+  body += rimC * (0.12 + 0.6 * NIGHT); // after dark the edge light carries the figure, as moonlight on cloth
+#endif
+  lit = mix(lit, vec3(2.4, 2.1, 1.7), u_fx.y); body = mix(body, vec3(2.4, 2.1, 1.7), u_fx.y);
+  vec3 burn = vec3(2.2, 1.0, 0.3) * (u_fx.z * (1.0 - u_fx.z) * 2.0);
+  lit += burn; body += burn;
+  if ((flags & 64u) != 0u) { lit = alb; body = alb; }
   float em = a_color.a * ((flags & 8u) != 0u ? NIGHT * (0.8 + 0.2 * sin(TIME * 7.0 + rnd * 40.0)) : 1.0);
-  lit += alb * em * 3.2;
-  lit *= mix(1.0, 0.72, WET * (1.0 - em));
+  lit += alb * em * 3.2; body += alb * em * 3.2;
+  float wet = mix(1.0, 0.72, WET * (1.0 - em));
+  lit *= wet; body *= wet;
   vec3 ink; float lev = inkLevel(lit, ink);
   float g0, g1, tm = 0.0;
+  int ramp = int(a_info.x);
+  vec3 nv = mat3(u_view) * N;
+  float bare = 0.0;
+  bool isRound = false;
+  if ((flags & 128u) != 0u) {
+    // grain: the stroke follows the way the cloth, hide or hair runs, as it lies on screen
+    vec3 Tw = mat3(B) * (a_aux.yzw * 2.0 - 1.0);
+    vec3 tv = mat3(u_view) * Tw;
+    float tl = length(Tw) / max(sc, 1e-4), across = length(tv.xy) / max(length(Tw), 1e-5);
+    isRound = tl < 0.3;
+#ifdef BONES
+    if ((flags & 32u) != 0u) bare = 1.0; // loose hair (a mane, a tail) is strokes with nothing behind
+#endif
+    if (isRound || across < 0.55) ramp += 4;
+    else {
+      float an = atan(abs(tv.y), abs(tv.x));
+      ramp += an < 0.5 ? 0 : an > 1.25 ? 2 : (tv.x * tv.y > 0.0 ? 1 : 3);
+    }
+  }
+  float lv = lev;
+#ifdef BONES
+  lv += 1.5; // even dark cloth shows its weave
+#endif
   if ((flags & 1u) != 0u) {
-    float f = clamp(lev + (rnd - 0.5) * 0.9, 0.0, 15.0), l0 = floor(f);
-    g0 = rampGlyph(int(a_info.x), l0); g1 = rampGlyph(int(a_info.x), min(l0 + 1.0, 15.0));
+    float f = clamp(lv + (rnd - 0.5) * 0.9, 0.0, 15.0), l0 = floor(f);
+    g0 = rampGlyph(ramp, l0); g1 = rampGlyph(ramp, min(l0 + 1.0, 15.0));
     tm = g0 == g1 ? 0.0 : smoothstep(0.3, 0.7, f - l0);
   } else { g0 = float(a_info.x); g1 = g0; }
-  if ((flags & 2u) != 0u) {
-    vec3 nv = mat3(u_view) * N;
-    if (abs(nv.z) < 0.36 + rnd * 0.1) { g0 = dirGlyph(atan(nv.x, -nv.y)); g1 = g0; tm = 0.0; ink *= 1.2; }
+  if ((flags & 2u) != 0u && abs(nv.z) < 0.36 + rnd * 0.1) {
+    g0 = dirGlyph(atan(nv.x, -nv.y)); tm = 0.0; ink *= 1.2;
+#ifdef BONES
+    // a figure's edge is drawn, not boxed: the stroke stands bare, without its card
+    bare = 1.0;
+    if (isRound && abs(nv.x) > abs(nv.y) * 0.7) g0 = nv.x > 0.0 ? ${G(')')}.0 : ${G('(')}.0;
+    else if (abs(nv.y) > abs(nv.x) * 1.8 && nv.y < 0.0) g0 = ${G('_')}.0;
+    // the line is the material's own hue, lifted so it always reads, warmed by the rim
+    vec3 hue = alb / max(max(alb.r, max(alb.g, alb.b)), 0.03);
+    ink = mix(hue, vec3(1.0), 0.35) * (0.3 + 0.5 * min(luma(body), 1.0)) * EXPOSURE + ink * 0.3 + rimC * 0.3;
+    // never so bright it glares, never so dark it is lost at night: the rim sets how much it must show
+    float Lo = max(luma(ink), 1e-3);
+    ink *= clamp(Lo, (0.3 + 0.5 * NIGHT) * u_fx.x, 1.1) / Lo;
+#endif
+    g1 = g0;
   }
   float fog = fogAmount(P);
   vec3 ft = fogTint(-v);
   ink = mix(ink, ft, fog);
+#ifdef BONES
+  // a set piece (an eye, a badge) is a bright mark on a dark sort, so it reads as a point of light
+  // pale stuff keeps more of its light in the card than dark stuff, so materials part by value
+  vec3 bg = mix((flags & 1u) != 0u ? body : (body - alb * em * 3.2) * 0.3, ft, fog) * (UNDER * (1.0 + 0.9 * sqrt(luma(a_color.rgb * a_color.rgb))));
+#else
   vec3 bg = mix(lit, ft, fog) * (UNDER * 1.5);
+#endif
   vec2 c = vec2(float(gl_VertexID & 1) - 0.5, float(gl_VertexID >> 1) - 0.5);
   vec3 wp;
   if ((flags & 4u) != 0u) {
@@ -192,19 +266,31 @@ void main(){
 #endif
   }
   v_uv = vec2(c.x + 0.5, 0.5 - c.y);
-  v_gl = vec4(g0, g1, tm, (lev / 15.0 - 0.5) * 0.06);
-  v_ink = ink; v_bg = bg;
+  v_gl = vec4(g0, g1, tm, (lev / 15.0 - 0.5) * 0.06 + bare * 0.05);
+  v_ink = ink; v_bg = bg; v_bare = bare;
   v_fx = glyphFx(hW * FOCAL / max(gl_Position.w, 0.01));
 #endif
 }`;
 
 const CARD_FS = HEADER + GLYPH_FS + `
-flat in vec3 v_ink; flat in vec3 v_bg;
+flat in vec3 v_ink; flat in vec3 v_bg; flat in float v_bare;
 out vec4 o;
 void main(){
   float a = glyphAlpha();
   vec2 q = abs(v_uv - 0.5);
-  if (a < 0.5 && (q.x > 0.36 || q.y > 0.46)) discard;
+  if (a < 0.5 && (v_bare > 0.5 || q.x > 0.36 || q.y > 0.46)) discard;
+  o = vec4(mix(v_bg, v_ink, a), 1.0);
+}`;
+// Figures: the cards close up into one solid body (no seams between them), softly rounded so
+// the edge is the drawn outline, not a staircase of boxes.
+const CARD_B_FS = HEADER + GLYPH_FS + `
+flat in vec3 v_ink; flat in vec3 v_bg; flat in float v_bare;
+out vec4 o;
+void main(){
+  float a = glyphAlpha();
+  vec2 q = abs(v_uv - 0.5) * 2.0;
+  q *= q; q *= q; // a squarish block, like a piece of type
+  if (a < 0.5 && (v_bare > 0.5 || dot(q, q) > 1.0)) discard;
   o = vec4(mix(v_bg, v_ink, a), 1.0);
 }`;
 const INK_FS = HEADER + GLYPH_FS + `
@@ -228,7 +314,7 @@ export function batchPrograms(gl) {
     card: mk('card', '', CARD_FS),
     ink: mk('ink', '#define INK\n', INK_FS),
     occ: mk('occ', '#define OCCLUDER\n', OCC_FS),
-    cardB: mk('cardB', '#define BONES\n', CARD_FS),
+    cardB: mk('cardB', '#define BONES\n', CARD_B_FS),
     inkB: mk('inkB', '#define BONES\n#define INK\n', INK_FS),
     occB: mk('occB', '#define BONES\n#define OCCLUDER\n', OCC_FS),
   };

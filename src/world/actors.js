@@ -2,7 +2,8 @@
 
 import { Sculpt } from '../engine/sculpt.js';
 import { Template, FLAG, MAX_BONES } from '../engine/batch.js';
-import { RAMP } from '../engine/atlas.js';
+import { RAMP, G } from '../engine/atlas.js';
+import { FAM } from './people.js';
 import { m4, srgb, TAU, clamp } from '../engine/math.js';
 import { KIND } from '../engine/particles.js';
 import * as P from './props.js';
@@ -19,62 +20,80 @@ export const PIV = {
 // o: { rider: false for a bare horse, hat: false, serape: null for none, shirt, bandana, hatCol }
 export function horseAndRider(coatHex = 0x7d4c2c, serape = [0xa33a2a, 0xd9c08a, 0x2f7f7a, 0xc98a2e], o = {}) {
   const s = new Sculpt();
-  const coat = srgb(coatHex), black = [0.02, 0.018, 0.016];
-  const h = (bone, k = 0.1) => ({ color: coat, ramp: RAMP.HIDE, flags: SOLID, bone, k });
-  const hair = (bone, sway) => ({ color: black, ramp: RAMP.LEAF, flags: FLAG.RAMP | FLAG.TWO_SIDED | FLAG.SWAY, sway, bone, k: 0.03 });
+  const coat = srgb(coatHex), black = [0.02, 0.018, 0.016], mane = srgb(0x17110d);
+  // the hide's grain runs the way the hair lies: nose to tail along the barrel, down the legs
+  const h = (bone, k = 0.1, grain = 'axis', color = coat) => ({ color, fam: FAM.hide, grain, flags: SOLID, bone, k });
+  // loose hair is drawn strand by strand, bare strokes that stream in the wind
+  const hair = (bone, sway) => ({ color: mane, fam: FAM.hide, grain: 'axis', flags: FLAG.RAMP | FLAG.TWO_SIDED | FLAG.SWAY, sway, bone, k: 0 });
   // --- horse
   s.capsule([-0.5, 1.28, 0], [0.45, 1.3, 0], 0.33, h(B.body, 0.2));
-  s.sphere([0.55, 1.3, 0], 0.35, h(B.body, 0.2));
-  s.sphere([-0.62, 1.33, 0], 0.37, h(B.body, 0.2));
+  s.sphere([0.55, 1.3, 0], 0.35, h(B.body, 0.2, [1, 0, 0]));
+  s.sphere([-0.62, 1.33, 0], 0.37, h(B.body, 0.2, [1, 0, 0]));
   s.cone([0.62, 1.42, 0], [1.12, 2.0, 0], 0.26, 0.15, h(B.neck, 0.16));
   s.cone([1.1, 2.05, 0], [1.52, 1.72, 0], 0.15, 0.09, h(B.head, 0.08));
-  s.sphere([1.2, 1.93, 0], 0.14, h(B.head, 0.08));
+  s.sphere([1.2, 1.93, 0], 0.14, h(B.head, 0.08, [0.8, -0.6, 0]));
+  // a darker muzzle, and an eye that catches the light
+  s.sphere([1.5, 1.74, 0], 0.085, h(B.head, 0.05, [0.8, -0.6, 0], coat.map((v) => v * 0.45)));
+  for (const z of [0.07, -0.07]) s.sphere([1.23, 1.935, z], 0.072, { color: [0.85, 0.8, 0.7], glyph: G('o'), flags: FLAG.CONTOUR, bone: B.head, k: 0, emis: 0.2 });
   for (const z of [0.075, -0.075]) s.cone([1.08, 2.18, z], [1.02, 2.36, z * 1.3], 0.055, 0.04, h(B.head, 0.02));
-  s.capsule([0.62, 1.66, 0], [1.05, 2.18, 0], 0.075, hair(B.neck, 0.45));
-  s.cone([-0.95, 1.45, 0], [-1.2, 1.02, 0], 0.11, 0.08, hair(B.tail, 0.5));
-  s.cone([-1.2, 1.02, 0], [-1.3, 0.55, 0], 0.08, 0.055, hair(B.tail, 0.9));
+  // mane: strands off the crest of the neck, falling to one side
+  for (let i = 0; i < 7; i++) {
+    const t = i / 6, cx = 0.6 + 0.44 * t, cy = 1.68 + 0.52 * t;
+    s.cone([cx, cy, 0], [cx - 0.16, cy - 0.24 + 0.06 * t, 0.12], 0.05, 0.025, hair(B.neck, 0.35 + 0.1 * (i % 2)));
+  }
+  s.cone([1.06, 2.2, 0], [1.2, 2.12, 0.05], 0.05, 0.03, hair(B.head, 0.3)); // forelock
+  // tail: a fan of strands from the dock
+  for (const [dz, dx, len] of [[0, 0, 1], [0.07, -0.06, 0.92], [-0.07, -0.04, 0.95], [0.03, 0.05, 0.8]]) {
+    s.cone([-0.95, 1.45, dz * 0.5], [-1.18 + dx, 1.0, dz], 0.075, 0.06, hair(B.tail, 0.45));
+    s.cone([-1.18 + dx, 1.0, dz], [-1.28 + dx * 1.5, 1.0 - 0.48 * len, dz * 1.6], 0.06, 0.03, hair(B.tail, 0.9));
+  }
+  const hoof = { color: black, ramp: RAMP.FIG_LEATHER, flags: SOLID, k: 0 };
   const leg = (z, front, u, l) => {
     if (front) {
       s.cone([0.58, 1.15, z], [0.6, 0.62, z], 0.12, 0.075, h(u, 0.12));
       s.cone([0.6, 0.62, z], [0.6, 0.12, z], 0.065, 0.055, h(l, 0.03));
-      s.cylinder([0.6, 0.0, z], [0.6, 0.13, z], 0.08, { color: black, ramp: RAMP.ROCK, flags: SOLID, bone: l, k: 0 });
+      s.cylinder([0.6, 0.0, z], [0.6, 0.13, z], 0.08, { ...hoof, bone: l });
     } else {
       s.cone([-0.6, 1.2, z], [-0.74, 0.66, z], 0.16, 0.085, h(u, 0.14));
       s.cone([-0.74, 0.66, z], [-0.68, 0.12, z], 0.065, 0.055, h(l, 0.03));
-      s.cylinder([-0.68, 0.0, z], [-0.68, 0.13, z], 0.08, { color: black, ramp: RAMP.ROCK, flags: SOLID, bone: l, k: 0 });
+      s.cylinder([-0.68, 0.0, z], [-0.68, 0.13, z], 0.08, { ...hoof, bone: l });
     }
   };
   leg(0.2, true, B.flU, B.flL); leg(-0.2, true, B.frU, B.frL);
   leg(0.21, false, B.hlU, B.hlL); leg(-0.21, false, B.hrU, B.hrL);
-  // --- tack
+  // --- tack: a striped blanket (its weave runs across), a leather saddle with a horn
   const stripes = (serape || [0x6a5a48, 0x8a7a62]).map(srgb);
-  s.box([-0.05, 1.63, 0], [0.4, 0.06, 0.36], 0.03, { color: (x) => stripes[Math.abs(Math.floor(x * 9)) % stripes.length], ramp: RAMP.CLOTH, flags: SOLID, bone: B.body, k: 0.02 });
-  s.box([-0.05, 1.7, 0], [0.28, 0.06, 0.24], 0.04, { color: srgb(0x4a2c1a), ramp: RAMP.HIDE, flags: SOLID, bone: B.body, k: 0.03 });
+  s.box([-0.05, 1.63, 0], [0.4, 0.06, 0.36], 0.03, { color: (x) => stripes[Math.abs(Math.floor(x * 9)) % stripes.length], fam: FAM.cloth, grain: [0, 0, 1], flags: SOLID, bone: B.body, k: 0.02 });
+  const leather = { color: srgb(0x4a2c1a), ramp: RAMP.FIG_LEATHER, flags: SOLID, bone: B.body, k: 0.03 };
+  s.box([-0.05, 1.7, 0], [0.28, 0.06, 0.24], 0.04, leather);
+  s.capsule([0.22, 1.74, 0], [0.26, 1.86, 0], 0.04, leather);
   if (o.rider === false) return s.bake({ res: 0.06, seed: 99 });
   // --- rider
-  const jeans = { color: srgb(0x2c3a5a), ramp: RAMP.CLOTH, flags: SOLID, bone: B.body, k: 0.05 };
-  const boot = { color: srgb(0x2a1a12), ramp: RAMP.HIDE, flags: SOLID, bone: B.body, k: 0.02 };
+  const jeans = { color: srgb(0x2c3a5a), fam: FAM.cloth, grain: 'axis', flags: SOLID, bone: B.body, k: 0.05 };
+  const boot = { color: srgb(0x2a1a12), ramp: RAMP.FIG_LEATHER, flags: SOLID, bone: B.body, k: 0.02 };
   for (const z of [1, -1]) {
     s.cone([0.0, 1.76, 0.15 * z], [0.3, 1.44, 0.38 * z], 0.11, 0.09, jeans);
     s.cone([0.3, 1.44, 0.38 * z], [0.22, 0.98, 0.42 * z], 0.08, 0.07, jeans);
     s.cone([0.22, 0.98, 0.42 * z], [0.36, 0.88, 0.42 * z], 0.075, 0.065, boot);
   }
   const shirtCol = srgb(o.shirt ?? 0x8a7a62);
-  s.cone([0, 1.72, 0], [0.02, 2.24, 0], 0.2, 0.19, { color: shirtCol, ramp: RAMP.CLOTH, flags: SOLID, bone: B.torso, k: 0.05 });
-  // serape: a striped cone of cloth that flutters
+  s.cone([0, 1.72, 0], [0.02, 2.24, 0], 0.2, 0.19, { color: shirtCol, fam: FAM.cloth, grain: 'axis', flags: SOLID, bone: B.torso, k: 0.05 });
+  // serape: a striped cone of cloth that flutters; its weave runs round, along the stripes
   if (serape) s.cone([0.0, 1.78, 0], [0.02, 2.3, 0], 0.46, 0.22, {
     color: (x, y) => stripes[Math.abs(Math.floor(y * 11)) % stripes.length],
-    ramp: RAMP.CLOTH, flags: FLAG.RAMP | FLAG.CONTOUR | FLAG.SWAY, sway: (x, y) => clamp((2.3 - y) * 0.5, 0, 0.3), bone: B.torso, k: 0,
+    fam: FAM.cloth, grain: 'ring', flags: FLAG.RAMP | FLAG.CONTOUR | FLAG.SWAY, sway: (x, y) => clamp((2.3 - y) * 0.5, 0, 0.3), bone: B.torso, k: 0,
   });
-  const skin = { color: srgb(0xb9805a), ramp: RAMP.HIDE, flags: SOLID, bone: B.rhead, k: 0.03 };
+  const skinCol = srgb(0xb9805a);
+  const skin = { color: skinCol, fam: FAM.skin, grain: 'round', flags: SOLID, bone: B.rhead, k: 0.03, emis: 0.1 };
   s.sphere([0.04, 2.5, 0], 0.13, skin);
-  s.sphere([0.05, 2.36, 0], 0.15, { color: srgb(o.bandana ?? 0xa3271e), ramp: RAMP.CLOTH, flags: SOLID, bone: B.rhead, k: 0.02 });
-  const hat = { color: srgb(o.hatCol ?? 0x2e2218), ramp: RAMP.HIDE, flags: SOLID, bone: B.rhead, k: 0.02 };
+  s.cone([0.05, 2.42, 0], [0.05, 2.33, 0], 0.125, 0.16, { color: srgb(o.bandana ?? 0xa3271e), fam: FAM.cloth, grain: 'ring', flags: SOLID, bone: B.rhead, k: 0.02 });
+  const hatCol = srgb(o.hatCol ?? 0x2e2218);
+  const band = [Math.min(1, hatCol[0] * 2.4 + 0.03), Math.min(1, hatCol[1] * 2.0 + 0.02), Math.min(1, hatCol[2] * 1.6 + 0.01)];
   if (o.hat !== false) {
-    s.cylinder([0.04, 2.58, 0], [0.04, 2.67, 0], 0.33, hat);
-    s.cylinder([0.04, 2.66, 0], [0.04, 2.84, 0], 0.15, hat);
-  } else s.sphere([0.01, 2.55, 0], 0.13, { color: srgb(0x2a2019), ramp: RAMP.CLOTH, flags: SOLID, bone: B.rhead, k: 0.01 });
-  const sleeve = (bone) => ({ color: shirtCol, ramp: RAMP.CLOTH, flags: SOLID, bone, k: 0.03 });
+    s.cylinder([0.04, 2.58, 0], [0.04, 2.67, 0], 0.33, { color: hatCol, fam: FAM.cloth, grain: 'ring', flags: SOLID, bone: B.rhead, k: 0.02 });
+    s.cylinder([0.04, 2.66, 0], [0.04, 2.84, 0], 0.15, { color: (x, y) => (y < 2.74 ? band : hatCol), ramp: RAMP.FIG_FELT, flags: SOLID, bone: B.rhead, k: 0.02 });
+  } else s.sphere([0.01, 2.55, 0], 0.13, { color: srgb(0x2a2019), fam: FAM.hide, grain: [0, -1, 0], flags: SOLID, bone: B.rhead, k: 0.01 });
+  const sleeve = (bone) => ({ color: shirtCol, fam: FAM.cloth, grain: 'axis', flags: SOLID, bone, k: 0.03 });
   for (const [z, u, l] of [[1, B.laU, B.laL], [-1, B.raU, B.raL]]) {
     s.cone([0.02, 2.2, 0.25 * z], [0.18, 1.95, 0.3 * z], 0.08, 0.07, sleeve(u));
     s.cone([0.18, 1.95, 0.3 * z], [0.45, 1.9, 0.13 * z], 0.07, 0.06, sleeve(l));

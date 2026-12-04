@@ -27,12 +27,13 @@ export class Sculpt {
   }
 
   sphere(c, r, mat) {
-    return this._add({ d: (x, y, z) => Math.hypot(x - c[0], y - c[1], z - c[2]) - r }, mat, [c[0] - r, c[1] - r, c[2] - r, c[0] + r, c[1] + r, c[2] + r]);
+    return this._add({ c, d: (x, y, z) => Math.hypot(x - c[0], y - c[1], z - c[2]) - r }, mat, [c[0] - r, c[1] - r, c[2] - r, c[0] + r, c[1] + r, c[2] + r]);
   }
 
   ellipsoid(c, rad, mat) {
     const [rx, ry, rz] = rad;
     return this._add({
+      c,
       d: (x, y, z) => {
         const px = x - c[0], py = y - c[1], pz = z - c[2];
         const k0 = Math.hypot(px / rx, py / ry, pz / rz);
@@ -44,8 +45,9 @@ export class Sculpt {
 
   // Tapered capsule from a (radius r1) to b (radius r2).
   cone(a, b, r1, r2, mat) {
-    const ba = sub(b, a), l2 = dot(ba, ba) || 1e-9, rm = Math.max(r1, r2);
+    const ba = sub(b, a), l2 = dot(ba, ba) || 1e-9, rm = Math.max(r1, r2), l = Math.sqrt(l2);
     return this._add({
+      c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], axis: [ba[0] / l, ba[1] / l, ba[2] / l],
       d: (x, y, z) => {
         const px = x - a[0], py = y - a[1], pz = z - a[2];
         let t = (px * ba[0] + py * ba[1] + pz * ba[2]) / l2;
@@ -64,6 +66,7 @@ export class Sculpt {
     const cs = Math.cos(yaw), sn = Math.sin(yaw);
     const R = Math.hypot(h[0], h[2]) + r;
     return this._add({
+      c,
       d: (x, y, z) => {
         const px = x - c[0], py = y - c[1], pz = z - c[2];
         const qx = Math.abs(px * cs - pz * sn) - h[0] + r, qy = Math.abs(py) - h[1] + r, qz = Math.abs(px * sn + pz * cs) - h[2] + r;
@@ -74,8 +77,9 @@ export class Sculpt {
 
   // Flat-ended cylinder between a and b.
   cylinder(a, b, r, mat) {
-    const ba = sub(b, a), baba = dot(ba, ba) || 1e-9;
+    const ba = sub(b, a), baba = dot(ba, ba) || 1e-9, l = Math.sqrt(baba);
     return this._add({
+      c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], axis: [ba[0] / l, ba[1] / l, ba[2] / l],
       d: (x, y, z) => {
         const px = x - a[0], py = y - a[1], pz = z - a[2];
         const paba = px * ba[0] + py * ba[1] + pz * ba[2];
@@ -92,6 +96,7 @@ export class Sculpt {
   torus(c, axis, R, r, mat) {
     const e = R + r;
     return this._add({
+      c, axis,
       d: (x, y, z) => {
         const px = x - c[0], py = y - c[1], pz = z - c[2];
         const h = px * axis[0] + py * axis[1] + pz * axis[2];
@@ -118,6 +123,27 @@ export class Sculpt {
     }
     this._best = best;
     return d;
+  }
+
+  // The way a material's grain runs at a surface point, laid into the surface: 'axis' along the
+  // primitive (a sleeve, a leg, a strand), 'ring' around it (a brim, a hat band), 'round' for
+  // none (skin: drawn with round strokes), a fixed vector, or a function of position and normal.
+  _grain(prim, gr, x, y, z, nx, ny, nz) {
+    let t;
+    if (gr === 'round' || gr === undefined) return [0, 0, 0];
+    if (gr === 'axis') t = prim.axis || [0, 1, 0];
+    else if (gr === 'ring') {
+      const a = prim.axis || [0, 1, 0], c = prim.c || [0, 0, 0];
+      const rx = x - c[0], ry = y - c[1], rz = z - c[2];
+      t = [a[1] * rz - a[2] * ry, a[2] * rx - a[0] * rz, a[0] * ry - a[1] * rx];
+    } else if (typeof gr === 'function') t = gr(x, y, z, nx, ny, nz);
+    else t = gr;
+    const tl = Math.hypot(t[0], t[1], t[2]) || 1;
+    const d = (t[0] * nx + t[1] * ny + t[2] * nz) / tl;
+    let px = t[0] / tl - nx * d, py = t[1] / tl - ny * d, pz = t[2] / tl - nz * d;
+    const l = Math.hypot(px, py, pz);
+    if (l < 0.3) return [0, 0, 0]; // the grain runs into the surface here: seen end-on
+    return [px / l, py / l, pz / l];
   }
 
   // res: lattice step across (metres). rows are res * rowK tall.
@@ -154,7 +180,7 @@ export class Sculpt {
             seen.add(key);
             const d = this.dist(x, y, z);
             if (d > 0 || d < -tMax) continue;
-            const mat = this._best.mat;
+            const prim0 = this._best, mat = prim0.mat;
             let nx = this.dist(x + eps, y, z) - this.dist(x - eps, y, z);
             let ny = this.dist(x, y + eps, z) - this.dist(x, y - eps, z);
             let nz = this.dist(x, y, z + eps) - this.dist(x, y, z - eps);
@@ -169,13 +195,21 @@ export class Sculpt {
             const a2 = this.dist(sx + nx * res * 7, sy + ny * res * 7, sz + nz * res * 7) / (res * 7);
             const ao = Math.min(1, Math.max(0.22, 0.2 + 0.8 * (0.5 * a1 + 0.5 * a2)));
             let col = typeof mat.color === 'function' ? mat.color(sx, sy, sz, nx, ny, nz) : mat.color;
-            const v = (0.9 + 0.2 * rand()) * ao;
+            const jit = mat.fam !== undefined ? 0.08 : 0.2; // figures keep their colour fields calm; the glyphs carry the texture
+            const v = (1 - jit * 0.5 + jit * rand()) * ao;
             let glyph = mat.glyph !== undefined ? mat.glyph : mat.ramp;
             let flags = mat.flags;
             if (mat.glyph !== undefined) flags &= ~FLAG.RAMP;
             if (typeof glyph === 'function') glyph = glyph(sx, sy, sz, rand);
-            (mat.ink && inkOut ? inkOut : out).push(sx, sy, sz, resY * sizeK * (mat.size ?? 1), col[0] * v, col[1] * v, col[2] * v, mat.emis,
+            let gt = null;
+            if (mat.fam !== undefined && mat.glyph === undefined) {
+              gt = this._grain(prim0, mat.grain, sx, sy, sz, nx, ny, nz);
+              glyph = mat.fam; flags |= FLAG.GRAIN | FLAG.RAMP;
+            }
+            const dst = mat.ink && inkOut ? inkOut : out;
+            dst.push(sx, sy, sz, resY * sizeK * (mat.size ?? 1), col[0] * v, col[1] * v, col[2] * v, mat.emis,
               nx, ny, nz, typeof mat.sway === 'function' ? mat.sway(sx, sy, sz) : mat.sway, glyph, flags, mat.bone, (rand() * 256) | 0);
+            if (gt) dst.grain(gt[0], gt[1], gt[2]);
           }
         }
       }
