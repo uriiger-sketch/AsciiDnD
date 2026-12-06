@@ -8,11 +8,12 @@ import { person, posePerson } from '../world/people.js';
 import { horseAndRider, poseHorse } from '../world/actors.js';
 import { coyote, LOOKS } from '../world/creatures.js';
 import { barrel } from '../world/props.js';
-import { Combat, ENEMY } from './combat.js';
+import { Combat, ENEMY, TUNE } from './combat.js';
 import { UI } from './ui.js';
 import { Inspector } from './inspect.js';
 
 const SAVE_KEY = 'sundown.leftfordead.v1';
+const DIFF_KEY = 'sundown.difficulty';
 const EMBER = [1.0, 0.55, 0.18], CREAM = [0.94, 0.88, 0.74], GOLD = [1, 0.85, 0.3], GREEN = [0.6, 1, 0.6], RED = [1, 0.3, 0.2];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const angDiff = (a, b) => { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
@@ -42,6 +43,8 @@ export function hasSave() { try { return !!localStorage.getItem(SAVE_KEY); } cat
 export class Game {
   constructor(ctx) {
     Object.assign(this, ctx); // engine, land, world, entities, particles, weather, text, sfx, signs
+    // difficulty lives outside the save, so trying again from a checkpoint never undoes a change
+    try { this.difficulty = TUNE[localStorage.getItem(DIFF_KEY)] ? localStorage.getItem(DIFF_KEY) : 'normal'; } catch (e) { this.difficulty = 'normal'; }
     const gl = this.engine.gl, T = (this.T = {});
     for (const k of ['you0', 'you', 'thug', 'gunman', 'rifle', 'dyn', 'crowe']) T[k] = new Template(gl, person({ ...LOOKS[k], seed: 5 + k.length }), 20 + k.length);
     T.coyote = new Template(gl, coyote(), 31);
@@ -128,7 +131,13 @@ export class Game {
     for (const l of this.lights) { const i = this.engine.lights.indexOf(l); if (i >= 0) this.engine.lights.splice(i, 1); }
     this.lights = [];
   }
+  setDifficulty(k) {
+    if (!TUNE[k]) return;
+    this.difficulty = k;
+    try { localStorage.setItem(DIFF_KEY, k); } catch (e) { /* storage unavailable */ }
+  }
   checkpoint() {
+    this.cpDeaths = 0; // deaths since this checkpoint, for the offer of an easier try
     const S = this.S, p = this.p;
     S.hp = p.hp; S.pos = [p.x, p.z]; S.yaw = p.yaw; S.dot = [this.dot.x, this.dot.z];
     this.cp = JSON.stringify(S);
@@ -138,7 +147,7 @@ export class Game {
   retry() {
     const S = JSON.parse(this.cp), deaths = this.S.stats.deaths;
     S.stats.deaths = deaths;
-    S.hp = Math.max(S.hp, Math.ceil(S.max * 0.75));
+    S.hp = this.difficulty === 'hard' ? Math.max(S.hp, Math.ceil(S.max * 0.75)) : S.max; // another try starts whole, except on the hard setting
     if (S.guns.length && S.ammo.b < 24) S.ammo.b = 24; // nobody should replay a fight empty-handed
     this.load(S, false);
   }
@@ -242,6 +251,7 @@ export class Game {
     if (p.dead || !this.active || this.busy) return false;
     if (p.inv > 0 && !noDodge) return false;
     if (p.inv > 0 && p.hurtT > 0) return false;
+    if (src || cause) dmg = Math.max(1, Math.round(dmg * TUNE[this.difficulty].dmg));
     if (S.armor) dmg = Math.max(1, dmg - 1);
     p.hp -= dmg; p.flinch = 1; p.hurtT = 0.45; p.inv = Math.max(p.inv, 0.4); p.healT = 0;
     this.engine.post.hurt = 1;
@@ -653,9 +663,17 @@ export class Game {
       p.deadT += dt;
       if (p.deadT > 1.9 && !this.dying) {
         this.dying = true;
-        this.ui.card({ kick: 'Killed by ' + this.deathBy, title: 'DEAD', lines: 'The desert keeps what it is given.\nYou get another try, from just before.', buttons: ['TRY AGAIN', 'TITLE'] }).then((i) => {
+        this.cpDeaths = (this.cpDeaths || 0) + 1;
+        // after a second death in the same place, offer to make it easier (never forced)
+        const offer = this.cpDeaths >= 2 && this.difficulty !== 'easy';
+        const easier = this.difficulty === 'hard' ? 'normal' : 'easy';
+        const lines = 'The desert keeps what it is given.\nYou get another try, from just before.' + (offer ? `\n\nOr try it as a ${TUNE[easier].name.toLowerCase()}: fewer of them shoot at once, they hit softer, and you get your breath back between fights.` : '');
+        const buttons = offer ? ['TRY AGAIN', 'TRY AGAIN, EASIER', 'TITLE'] : ['TRY AGAIN', 'TITLE'];
+        this.ui.card({ kick: 'Killed by ' + this.deathBy, title: 'DEAD', lines, buttons }).then((i) => {
           this.dying = false;
-          if (i === 1) this.onQuit && this.onQuit(); else this.retry();
+          if (buttons[i] === 'TITLE') { this.onQuit && this.onQuit(); return; }
+          if (buttons[i] === 'TRY AGAIN, EASIER') { this.setDifficulty(easier); this.toast(`Now playing as a <b>${TUNE[easier].name}</b>. Change it any time in the ledger.`); }
+          this.retry();
         });
       }
     }
@@ -716,6 +734,12 @@ export class Game {
       p.reloadT -= dt;
       if (p.reloadT <= 0) { const w = GUNS[S.weapon], n = Math.min(w.mag - (S.loaded[S.weapon] || 0), S.ammo[w.ammo]); S.loaded[S.weapon] = (S.loaded[S.weapon] || 0) + n; S.ammo[w.ammo] -= n; this.sfx('cock'); }
     }
+    // out of a fight you get your breath back, part of the way (all of it on the easy setting)
+    if (!C.hot && p.hp > 0) {
+      this.calmT = (this.calmT || 0) + dt;
+      const cap = Math.ceil(p.max * TUNE[this.difficulty].regen);
+      if (this.calmT > 3 && p.hp < cap) { this.regenT = (this.regenT || 0) + dt; if (this.regenT > 1.2) { this.regenT = 0; p.hp = Math.min(cap, p.hp + 1); } }
+    } else this.calmT = 0;
     if (p.healT > 0) { p.healT -= dt; if (p.healT <= 0) { p.hp = Math.min(p.max, p.hp + 6); this.float(p.x, p.y + 2.4, p.z, '+6', GREEN); for (let i = 0; i < 10; i++) this.particles.emit(KIND.heal, p.x + (Math.random() - 0.5), p.y + 0.6 + Math.random(), p.z + (Math.random() - 0.5), 0, 1.5, 0, 0.9, 1); } }
     if (p.slashT > 0) {
       p.slashT -= dt;
@@ -724,6 +748,7 @@ export class Game {
         for (const a of C.foes()) {
           const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz);
           if (d < 2.5 * (a.k.mounted ? 1.3 : 1) && Math.abs(angDiff(Math.atan2(-dz, dx), p.yaw)) < 1.25) {
+            if (S.knife && !a.alert && !a.k.boss && !a.k.mounted && a.k.ai !== 'beast') { C.takedown(a); this.sfx('stab'); continue; }
             C.damage(a, (S.knife ? 3 + (S.perks.close ? 2 : 0) : 1) * (a.alert ? 1 : 2), { how: 'knife', by: 'p', d }); this.sfx('stab'); this.shake(0.2);
             this.particles.trails.burst(TRAIL.impact, a.x - dx * 0.25, a.y + (a.k.h || 1.7) * 0.6, a.z - dz * 0.25, S.knife ? 7 : 5, S.knife ? 0.9 : 0.6, { inner: 0.3, dur: 0.05 });
           }
@@ -929,20 +954,24 @@ export class Game {
     const p = this.p, S = this.S, C = this.combat, i = this.in;
     i.mx = 0; i.my = 0; i.fire = false;
     const t = this.target, foes = C.foes().filter((a) => a.alert);
-    if (p.hp <= p.max * 0.45) this.heal();
+    // 'novice' plays more like a person: never rolls through a bullet, sees a fuse or a rifle line
+    // late, heals late, and hardly strafes
+    const novice = this.autoSkill === 'novice';
+    if (p.hp <= p.max * (novice ? 0.3 : 0.45)) this.heal();
     let danger = null;
     for (const s of C.sticks) if (Math.hypot(s.x - p.x, s.z - p.z) < s.r + 1.5) danger = [s.x, s.z];
-    for (const b of C.bullets) { if (b.team !== 1) continue; if (b.botSees === undefined) b.botSees = Math.random() < 0.4; if (b.botSees && Math.hypot(b.x - p.x, b.z - p.z) < 4) this.roll(); }
+    if (!novice) for (const b of C.bullets) { if (b.team !== 1) continue; if (b.botSees === undefined) b.botSees = Math.random() < 0.4; if (b.botSees && Math.hypot(b.x - p.x, b.z - p.z) < 4) this.roll(); }
     for (const L of C.lines) if (L.lock > 0.3) { const px = p.x - L.x, pz = p.z - L.z, tt = px * L.dir[0] + pz * L.dir[2]; if (tt > 0 && tt < L.len && Math.hypot(px - L.dir[0] * tt, pz - L.dir[2] * tt) < 2) danger = [p.x - L.dir[2] * 3, p.z + L.dir[0] * 3]; }
     const cy = this.engine.cam.yaw, toIn = (wx, wz) => { const fx = -Math.sin(cy), fz = -Math.cos(cy); i.my = wx * fx + wz * fz; i.mx = -wx * fz + wz * fx; };
     this.dangerT = danger ? (this.dangerT || 0) + dt : 0;
-    if (danger && this.dangerT > 0.28) { const dx = p.x - danger[0], dz = p.z - danger[1], l = Math.hypot(dx, dz) || 1; toIn(dx / l, dz / l); this.roll(); }
+    if (danger && this.dangerT > (novice ? 0.7 : 0.28)) { const dx = p.x - danger[0], dz = p.z - danger[1], l = Math.hypot(dx, dz) || 1; toIn(dx / l, dz / l); this.roll(); }
     else if (t) {
       const dx = t.x - p.x, dz = t.z - p.z, d = Math.hypot(dx, dz) || 1, w = GUNS[S.weapon], side = Math.sin(this.engine.time * 0.9) > 0 ? 1 : -1;
       const hand = w.melee || (!(S.loaded[S.weapon] > 0) && !(S.ammo[w.ammo] > 0));
       const want = hand ? 1.3 : t.k.ai === 'beast' || t.k.ai === 'melee' ? 9 : 12, tol = hand ? 0.5 : 2;
       const push = d > want + tol ? 1 : d < want - tol ? -1 : 0;
-      toIn((dx / d) * push - (dz / d) * side * 0.7, (dz / d) * push + (dx / d) * side * 0.7);
+      const sw = novice ? 0.25 : 0.7;
+      toIn((dx / d) * push - (dz / d) * side * sw, (dz / d) * push + (dx / d) * side * sw);
       i.fire = true;
       this.dynCd = (this.dynCd || 0) - dt;
       if (S.items.dynamite > 0 && d > 9 && d < 20 && this.dynCd <= 0 && C.foes().filter((a) => Math.hypot(a.x - t.x, a.z - t.z) < 5).length >= 2) { this.throwDyn(); this.dynCd = 4; }

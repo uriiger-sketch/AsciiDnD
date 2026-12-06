@@ -2,6 +2,7 @@
 // the talking box, the cards, the ledger. All of it is text.
 
 import { GUNS, DEEDS } from './game.js';
+import { TUNE } from './combat.js';
 import { clamp } from '../engine/math.js';
 
 const $ = (id) => document.getElementById(id);
@@ -401,6 +402,8 @@ export class UI {
     const btn = (label, run) => { const b = el('button', '', label); b.addEventListener('click', () => run(b)); row.appendChild(b); };
     btn('RESUME', () => this.menu());
     btn('ARMOURY', () => g.inspect(GUNS[S.weapon] && S.weapon !== 'fists' ? S.weapon : 'knife', { ledger: true }));
+    const DIFF = ['easy', 'normal', 'hard'], dname = () => TUNE[g.difficulty].name;
+    btn(dname(), (b) => { g.setDifficulty(DIFF[(DIFF.indexOf(g.difficulty) + 1) % 3]); b.textContent = dname(); });
     btn(g.sfx.muted ? 'SOUND: OFF' : 'SOUND: ON', (b) => { g.sfx.muted = !g.sfx.muted; b.textContent = g.sfx.muted ? 'SOUND: OFF' : 'SOUND: ON'; });
     btn('QUIT TO TITLE', () => { j.hidden = true; g.paused = false; g.onQuit && g.onQuit(); });
     box.appendChild(row);

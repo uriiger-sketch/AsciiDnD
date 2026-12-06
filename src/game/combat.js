@@ -25,6 +25,18 @@ export const ENEMY = {
   scout: { name: 'scout', tpl: 'gunman', ai: 'gun', hp: 24, speed: 4.8, sight: 75, long: 1 },
 };
 
+// How hard the fights are. tokens: how many of them may be attacking you at the same moment
+// (the rest move, flank and wait their turn); melee: the same for knife men; dmg: how much
+// their hits take off you; err: how much worse they aim; hp: how much they can take;
+// boss: the same for Silas Crowe; react: how long they take to act once alerted; tele: how long
+// every warning (a rifle line, a fan, a wind-up, a lane, a fuse) is held before it is kept; regen: how far you get your breath back
+// between fights (a fraction of your health).
+export const TUNE = {
+  easy: { name: 'GREENHORN', tokens: 1, melee: 1, dmg: 0.5, err: 1.6, hp: 0.8, boss: 0.6, react: 1.5, tele: 1.4, regen: 1 },
+  normal: { name: 'GUNFIGHTER', tokens: 2, melee: 2, dmg: 0.85, err: 1.15, hp: 1, boss: 0.8, react: 1.15, tele: 1.2, regen: 0.5 },
+  hard: { name: 'DEAD OR ALIVE', tokens: 3, melee: 3, dmg: 1, err: 1, hp: 1, boss: 1, react: 1, tele: 1, regen: 0 },
+};
+
 export class Combat {
   constructor(g, templates) {
     this.g = g; this.T = templates;
@@ -34,6 +46,33 @@ export class Combat {
     this.hot = false; // is anyone hunting you right now
   }
   rnd() { return Math.random(); }
+  tune() { return TUNE[this.g.difficulty] || TUNE.normal; }
+  // Attack tokens: an enemy must hold one to start an attack on you; only a few exist, so a
+  // crowd fights you a couple at a time. The boss always holds one.
+  take(a, kind = 'tok') {
+    if (a.team !== 1 || a.k.boss || a[kind]) return true;
+    if ((a.tokCd || 0) > 0) return false;
+    const T = this.tune(), cap = kind === 'mtok' ? T.melee : T.tokens;
+    let n = 0;
+    for (const o of this.actors) if (!o.dead && o.team === 1 && (o[kind] || (kind === 'tok' && o.k.boss && o.alert))) n++;
+    if (n >= cap) return false;
+    a[kind] = 1;
+    return true;
+  }
+  // done attacking: give the token back, and wait a moment before asking again (others first)
+  yieldTok(a) {
+    if (!a.tok && !a.mtok) return;
+    a.tok = 0; a.mtok = 0;
+    a.tokCd = 0.5 + Math.random() * 0.9;
+  }
+  // a knife in the back of someone who never saw you coming: no sound, no alarm
+  takedown(a) {
+    const g = this.g;
+    a.hp = 0; a.hitT = 0.13;
+    g.float(a.x, a.y + 2.2, a.z, 'silent', [0.75, 0.8, 0.9]);
+    for (let i = 0; i < 6; i++) g.particles.emit(KIND.blood, a.x, a.y + 1.2, a.z, (Math.random() - 0.5) * 3, 1 + Math.random() * 2, (Math.random() - 0.5) * 3, 0.5, 1);
+    this.kill(a, { how: 'knife', by: 'p', d: 1, silent: 1 });
+  }
   ri(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
 
   // ------------------------------------------------------------------ casting
@@ -46,7 +85,8 @@ export class Combat {
   spawn(kind, x, z, o = {}) {
     const k = ENEMY[kind], g = this.g;
     [x, z] = g.collide(x, z, 0.5);
-    const a = Object.assign({ id: this.nextId++, kind, k, team: 1, x, z, y: g.land.heightAt(x, z), yaw: Math.random() * TAU, hp: k.hp, max: k.hp, state: 'idle', t: 0, cd: 0.6 + Math.random(), phase: Math.random(), gait: 0, senseT: Math.random() * 0.2, home: [x, z], vx: 0, vz: 0, seed: Math.random() * 9 }, o);
+    const hp0 = o.team === 0 ? k.hp : Math.max(1, Math.round(k.hp * (k.boss ? this.tune().boss : this.tune().hp)));
+    const a = Object.assign({ id: this.nextId++, kind, k, team: 1, x, z, y: g.land.heightAt(x, z), yaw: Math.random() * TAU, hp: hp0, max: hp0, state: 'idle', t: 0, cd: 0.6 + Math.random(), phase: Math.random(), gait: 0, senseT: Math.random() * 0.2, home: [x, z], vx: 0, vz: 0, seed: Math.random() * 9 }, o);
     a.ent = o.ent || this.entity(o.tpl || k.tpl);
     a.ent.tone = k.tone || o.tone || null;
     this.actors.push(a);
@@ -125,12 +165,13 @@ export class Combat {
   noise(x, z, r) { for (const a of this.actors) if (!a.dead && a.team === 1 && !a.alert && Math.hypot(a.x - x, a.z - z) < r) this.alert(a, [x, z]); }
   alert(a, at) {
     if (a.alert) return;
-    a.alert = 1; a.bang = 0.8; a.react = 0.3 + Math.random() * 0.35;
+    const R = this.tune().react;
+    a.alert = 1; a.bang = 0.8; a.react = (0.35 + Math.random() * 0.35) * R;
     if (at) a.seen = at;
     if (a.state === 'idle') a.state = 'chase';
     if (!this.hot) this.g.sfx('alert');
     if (this.g.onAlert) this.g.onAlert(a);
-    for (const o of this.actors) if (!o.dead && o.team === 1 && !o.alert && Math.hypot(o.x - a.x, o.z - a.z) < 34) { o.alert = 1; o.bang = 0.8; o.react = 0.5 + Math.random() * 0.6; o.seen = a.seen; if (o.state === 'idle') o.state = 'chase'; }
+    for (const o of this.actors) if (!o.dead && o.team === 1 && !o.alert && Math.hypot(o.x - a.x, o.z - a.z) < 34) { o.alert = 1; o.bang = 0.8; o.react = (0.9 + Math.random() * 1.3) * R; o.seen = a.seen; if (o.state === 'idle') o.state = 'chase'; }
   }
   damage(a, dmg, info = {}) {
     if (a.dead) return;
@@ -144,7 +185,7 @@ export class Combat {
   }
   kill(a, info) {
     const g = this.g;
-    a.dead = 1; a.deadT = 0; a.hp = 0;
+    a.dead = 1; a.deadT = 0; a.hp = 0; a.tok = 0; a.mtok = 0;
     g.sfx('die');
     if (a.team === 1) {
       const d = a.k.drop || {};
@@ -181,7 +222,7 @@ export class Combat {
   }
   throwStick(from, tx, tz, by) {
     const g = this.g;
-    this.sticks.push({ sx: from.x, sz: from.z, sy: from.y + 1.6, x: tx, z: tz, y: g.land.heightAt(tx, tz), fly: 0.95, T: 0.95, fuse: 1.15, r: 4.4, by });
+    this.sticks.push({ sx: from.x, sz: from.z, sy: from.y + 1.6, x: tx, z: tz, y: g.land.heightAt(tx, tz), fly: 0.95, T: 0.95, fuse: by === 'p' ? 1.15 : 1.15 * this.tune().tele, r: 4.4, by });
     g.sfx('fuse', Math.hypot(from.x - g.p.x, from.z - g.p.z));
   }
 
@@ -196,6 +237,7 @@ export class Combat {
       if (a.bang > 0) a.bang -= dt;
       a.flinch = Math.max(0, (a.flinch || 0) - dt * 5);
       a.recoil = Math.max(0, (a.recoil || 0) - dt * 6);
+      if (a.tokCd > 0) a.tokCd -= dt;
       a.gaitWant = 0;
       a.gesture = null;
       this.sense(a, dt);
@@ -334,13 +376,26 @@ export class Combat {
   sense(a, dt) {
     a.senseT -= dt;
     if (a.senseT > 0) return;
-    a.senseT = 0.18 + Math.random() * 0.1;
+    const dtS = 0.18 + Math.random() * 0.1;
+    a.senseT = dtS;
     const t = (a.tgt = this.targetOf(a));
     a.see = false;
     if (!t) return;
     if (a.hunt) a.seen = [t.x, t.z]; // hunters always know where you are
     const d = (a.d = Math.hypot(t.x - a.x, t.z - a.z));
-    const sight = a.k.sight * (this.g.dark ? 0.6 : 1) * (a.alert || a.team === 0 ? 1.4 : 1);
+    const wary = a.alert || a.team === 0;
+    let sight = a.k.sight * (this.g.dark ? (wary ? 0.6 : 0.42) : 1) * (wary ? 1.4 : 1);
+    // at night, someone sitting by a fire has been staring into it: the dark beyond is black
+    if (this.g.dark && !wary) for (const f of this.g.world.fires) if (Math.hypot(f.pos[0] - a.x, f.pos[2] - a.z) < 12) { sight = Math.min(sight, 9); break; }
+    // someone who has not been alerted only sees what is in front of them; stand close behind
+    // them for more than a second and they feel you there. Coyotes smell you whichever way.
+    if (!wary && a.k.ai !== 'beast') {
+      const fx = Math.cos(a.yaw), fz = -Math.sin(a.yaw);
+      if (((t.x - a.x) * fx + (t.z - a.z) * fz) / (d || 1) < 0.42) {
+        a.closeT = d < 3 ? (a.closeT || 0) + dtS : 0;
+        if (a.closeT < 1.1) return;
+      }
+    }
     if (d < sight && this.open(a.x, a.y + 1.5, a.z, t.x, t.y + 1.2, t.z)) {
       a.see = true; a.seen = [t.x, t.z];
       if (a.team === 1 && !a.alert) this.alert(a);
@@ -404,23 +459,24 @@ export class Combat {
     a.t -= dt;
     if (a.state === 'wind') {
       this.still(a); this.face(a, t.x, t.z);
-      a.gesture = 'slash'; a.act = clamp(1 - a.t / 0.62, 0, 1);
+      a.gesture = 'slash'; a.act = clamp(1 - a.t / a.windT, 0, 1);
       if (!a.struck && a.t <= 0.2) { a.struck = 1; g.sfx('swish', d); g.swing(a, a.yaw, 'foeBlade', a.side || 1); if (d < 2.5 && Math.abs(angDiff(Math.atan2(-(t.z - a.z), t.x - a.x), a.yaw)) < 1.1) { if (t === g.p) g.hitPlayer(this.ri(2, 3), a); else this.damage(t, 2, {}); } }
-      if (a.t <= 0) { a.state = 'rest'; a.t = 0.55; }
+      if (a.t <= 0) { a.state = 'rest'; a.t = 0.55; this.yieldTok(a); }
     } else if (a.state === 'rest') { this.still(a); if (a.t <= 0) a.state = 'chase'; }
-    else if (d < 2.0 && a.see) { a.state = 'wind'; a.t = 0.62; a.struck = 0; a.bang = 0.4; a.side = Math.random() < 0.5 ? 1 : -1; }
+    else if (d < 2.0 && a.see && this.take(a, 'mtok')) { a.state = 'wind'; a.t = a.windT = 0.62 * this.tune().tele; a.struck = 0; a.bang = 0.4; a.side = Math.random() < 0.5 ? 1 : -1; }
+    else if (d < 3.2 && a.see) { const s = a.seed > 4.5 ? 1 : -1; this.go(a, -dz * s - dx * 0.4, dx * s - dz * 0.4, a.k.speed * 0.5, dt, false); this.face(a, t.x, t.z); }
     else this.go(a, dx, dz, a.k.speed, dt);
   }
   // shared by gunmen, deputies and the boss: keep a distance, sidestep, aim, shoot, reload
   shooter(a, dt, o) {
     const t = a.tgt;
     if (!t || (!a.alert && a.team === 1)) { this.idle(a, dt); return false; }
-    if (!a.see) { if (a.seen && !a.post) { const dx = a.seen[0] - a.x, dz = a.seen[1] - a.z; if (Math.hypot(dx, dz) > 2) this.go(a, dx, dz, a.k.speed, dt); else this.idle(a, dt); } else this.still(a); a.aimT = 0; return false; }
+    if (!a.see) { if (a.tok) { a.aiming = 0; this.yieldTok(a); } if (a.seen && !a.post) { const dx = a.seen[0] - a.x, dz = a.seen[1] - a.z; if (Math.hypot(dx, dz) > 2) this.go(a, dx, dz, a.k.speed, dt); else this.idle(a, dt); } else this.still(a); a.aimT = 0; return false; }
     const dx = t.x - a.x, dz = t.z - a.z, d = Math.hypot(dx, dz) || 1;
     a.strafeT = (a.strafeT || 0) - dt;
     if (a.strafeT <= 0) { a.strafeT = 1.2 + Math.random() * 2; a.strafe = Math.random() < 0.5 ? 1 : -1; if (Math.random() < 0.25) a.strafe = 0; }
     const leash = a.team === 0 && a.home && Math.hypot(a.home[0] - a.x, a.home[1] - a.z) > 12;
-    if (a.reloadT > 0) { a.reloadT -= dt; a.gesture = 'reload'; this.go(a, -dx * 0.3 - dz * a.strafe, -dz * 0.3 + dx * a.strafe, a.k.speed * 0.6, dt, false); this.face(a, t.x, t.z); return false; }
+    if (a.reloadT > 0) { if (a.tok) this.yieldTok(a); a.reloadT -= dt; a.gesture = 'reload'; this.go(a, -dx * 0.3 - dz * a.strafe, -dz * 0.3 + dx * a.strafe, a.k.speed * 0.6, dt, false); this.face(a, t.x, t.z); return false; }
     if (leash) this.go(a, a.home[0] - a.x, a.home[1] - a.z, a.k.speed, dt, false);
     else if (d > o.far) this.go(a, dx, dz, a.k.speed, dt, false);
     else if (d < o.near) this.go(a, -dx, -dz, a.k.speed * 0.9, dt, false);
@@ -443,12 +499,15 @@ export class Combat {
       if (a.aimT <= 0) {
         a.aiming = 0;
         const [x, y, z] = this.lead(a, t, a.team === 0 ? 0.9 : 0.55);
-        this.bullet(a, x, y, z, { err: a.team === 0 ? 0.045 : 0.06 });
+        const warn = a.team === 1 && !a.warned;
+        a.warned = 1;
+        this.bullet(a, x, y, z, warn ? { err: 0.01, off: (Math.random() < 0.5 ? -1 : 1) * 0.15 } : { err: a.team === 0 ? 0.045 : 0.06 * this.tune().err });
+        this.yieldTok(a);
         a.shots = (a.shots || 0) + 1;
         a.cd = 0.75 + Math.random() * 0.6;
         if (a.shots >= 6) { a.shots = 0; a.reloadT = 2.3; this.g.float(a.x, a.y + 2.2, a.z, 'reload', [0.7, 0.66, 0.58]); }
       }
-    } else if (a.cd <= 0 && a.d < 40) { a.aiming = 1; a.aimT = 0.42; }
+    } else if (a.cd <= 0 && a.d < 40 && this.take(a)) { a.aiming = 1; a.aimT = 0.42; }
   }
   rifle(a, dt) {
     const t = a.tgt, g = this.g;
@@ -457,22 +516,27 @@ export class Combat {
     a.gesture = 'long';
     a.t += dt;
     if (a.state === 'cycle') { a.gesture = 'reload'; if (a.t > 1.5) { a.state = 'track'; a.t = 0; } return; }
-    if (!a.see && a.state !== 'lock') { a.state = 'track'; a.t = 0; a.aim = null; if (!a.post && a.seen) this.go(a, a.seen[0] - a.x, a.seen[1] - a.z, a.k.speed, dt); return; }
+    if (!a.see && a.state !== 'lock') { if (a.tok) this.yieldTok(a); a.state = 'track'; a.t = 0; a.aim = null; if (!a.post && a.seen) this.go(a, a.seen[0] - a.x, a.seen[1] - a.z, a.k.speed, dt); return; }
     const mx = a.x + Math.cos(a.yaw) * 0.8, my = a.y + 1.42, mz = a.z - Math.sin(a.yaw) * 0.8;
     if (a.state !== 'lock') {
       a.state = 'track';
-      const want = [t.x, t.y + 1.1, t.z];
+      // his first shot is a warning: the line settles beside you, not on you
+      const wo = a.team === 1 && !a.warned ? 2.2 : 0, wc = Math.cos(a.seed * 3), ws = Math.sin(a.seed * 3);
+      const want = [t.x + wc * wo, t.y + 1.1, t.z + ws * wo];
       a.aim = a.aim ? a.aim.map((v, i) => lerp(v, want[i], Math.min(1, dt * 5.5))) : want;
       this.face(a, a.aim[0], a.aim[2]);
-      if (a.t > 1.2) { a.state = 'lock'; a.t = 0; g.sfx('cock', a.d); }
+      if (a.t > 1.2 && this.take(a)) { a.state = 'lock'; a.t = 0; g.sfx('cock', a.d); }
     }
     // the line he will fire down, carried on past you
     const dx = a.aim[0] - mx, dy = a.aim[1] - my, dz = a.aim[2] - mz, l = Math.hypot(dx, dy, dz) || 1, dir = [dx / l, dy / l, dz / l];
     const hit = this.rayHit([mx, my, mz], dir, 95, 1);
     const end = Math.min(hit.wall ? hit.t : 95, l + 18);
-    this.lines.push({ x: mx, y: my, z: mz, dir, len: end, lock: a.state === 'lock' ? a.t / 0.42 : 0, k: 'aim' });
-    if (a.state === 'lock' && a.t >= 0.42) {
+    const lockT = 0.42 * this.tune().tele;
+    this.lines.push({ x: mx, y: my, z: mz, dir, len: end, lock: a.state === 'lock' ? a.t / lockT : 0, k: 'aim' });
+    if (a.state === 'lock' && a.t >= lockT) {
       a.state = 'cycle'; a.t = 0; a.recoil = 1;
+      a.warned = 1;
+      this.yieldTok(a);
       g.sfx('rifle', a.d);
       g.flash(mx, my, mz, 18, [4, 2.4, 1], 0.08);
       g.particles.trails.line(TRAIL.rifle, mx + dir[0] * 0.8, my + dir[1] * 0.8, mz + dir[2] * 0.8, mx + dir[0] * end, my + dir[1] * end, mz + dir[2] * end, end / 300, { scale: 1.1 });
@@ -490,11 +554,11 @@ export class Combat {
     a.cd -= dt;
     if (a.throwT > 0) {
       a.throwT -= dt; this.still(a); a.gesture = 'throw'; a.act = clamp(1 - a.throwT / 0.5, 0, 1);
-      if (a.throwT <= 0 && t) this.throwStick(a, t.x + (t.vx || 0) * 0.45, t.z + (t.vz || 0) * 0.45, null);
+      if (a.throwT <= 0) { if (t) this.throwStick(a, t.x + (t.vx || 0) * 0.45, t.z + (t.vz || 0) * 0.45, null); this.yieldTok(a); }
       return;
     }
     if (!this.shooter(a, dt, { far: 16, near: 9, gesture: null })) return;
-    if (a.cd <= 0 && a.d < 24) { a.throwT = 0.5; a.cd = 3.1 + Math.random(); a.bang = 0.5; }
+    if (a.cd <= 0 && a.d < 24 && this.take(a)) { a.throwT = 0.5; a.cd = 3.1 + Math.random(); a.bang = 0.5; }
   }
   rider(a, dt) {
     const t = a.tgt, g = this.g;
@@ -503,22 +567,22 @@ export class Combat {
     a.t -= dt;
     if (a.state === 'mark') {
       this.still(a); this.face(a, a.lane[2], a.lane[3]);
-      this.lines.push({ x: a.x, y: a.y + 0.2, z: a.z, dir: [a.lane[4], 0, a.lane[5]], len: a.lane[6], lock: 1 - a.t / 0.6, k: 'lane' });
+      this.lines.push({ x: a.x, y: a.y + 0.2, z: a.z, dir: [a.lane[4], 0, a.lane[5]], len: a.lane[6], lock: 1 - a.t / a.markT, k: 'lane' });
       if (a.t <= 0) { a.state = 'charge'; a.t = a.lane[6] / 15; a.hitOnce = 0; a.shot = 0; g.sfx('hooves', d); }
     } else if (a.state === 'charge') {
       this.go(a, a.lane[4], a.lane[5], 15, dt);
       this.lines.push({ x: a.x, y: a.y + 0.2, z: a.z, dir: [a.lane[4], 0, a.lane[5]], len: Math.max(0, a.t * 15), lock: 1, k: 'lane' });
       if (Math.random() < dt * 25) g.particles.emit(KIND.dust, a.x, a.y + 0.2, a.z, (Math.random() - 0.5) * 2, 1 + Math.random(), (Math.random() - 0.5) * 2, 1.2, 1.2);
       if (!a.hitOnce && d < 1.5) { a.hitOnce = 1; if (t === g.p) { if (!g.hitPlayer(4, a, null)) g.dodged(); } else this.damage(t, 3, {}); }
-      if (!a.shot && d < 9 && d > 3 && a.see) { a.shot = 1; const [x, y, z] = this.lead(a, t, 0.5); const yaw = a.yaw; a.yaw = Math.atan2(-(z - a.z), x - a.x); this.bullet(a, x, y, z, { err: 0.09 }); a.yaw = yaw; }
-      if (a.t <= 0) { a.state = 'wheel'; a.t = 1.2 + Math.random(); a.side = Math.random() < 0.5 ? 1 : -1; if (!a.hitOnce && t === g.p) g.dodged(); }
+      if (!a.shot && d < 9 && d > 3 && a.see) { a.shot = 1; const [x, y, z] = this.lead(a, t, 0.5); const yaw = a.yaw; a.yaw = Math.atan2(-(z - a.z), x - a.x); this.bullet(a, x, y, z, { err: 0.09 * this.tune().err }); a.yaw = yaw; }
+      if (a.t <= 0) { this.yieldTok(a); a.state = 'wheel'; a.t = 1.2 + Math.random(); a.side = Math.random() < 0.5 ? 1 : -1; if (!a.hitOnce && t === g.p) g.dodged(); }
     } else if (a.state === 'wheel') {
       this.go(a, -dz * a.side + dx * 0.2, dx * a.side + dz * 0.2, a.k.speed * 0.8, dt);
       if (a.t <= 0) a.state = 'chase';
-    } else if (d < 26 && d > 9 && a.see) {
+    } else if (d < 26 && d > 9 && a.see && this.take(a)) {
       const len = d + 15;
       a.lane = [a.x, a.z, t.x, t.z, dx / d, dz / d, len];
-      a.state = 'mark'; a.t = 0.6; a.bang = 0.6; g.sfx('neigh', d);
+      a.state = 'mark'; a.t = a.markT = 0.6 * this.tune().tele; a.bang = a.markT; g.sfx('neigh', d);
     } else if (d <= 9) this.go(a, -dz + dx * 0.3, dx + dz * 0.3, a.k.speed, dt); // too close to charge: swing wide
     else this.go(a, dx, dz, a.k.speed, dt);
   }
@@ -528,17 +592,17 @@ export class Combat {
     if (a.fanT > 0) {
       a.fanT -= dt; this.still(a); a.gesture = 'aim2';
       const base = a.fanA;
-      for (let i = -2; i <= 2; i++) this.lines.push({ x: a.x, y: a.y + 1.5, z: a.z, dir: [Math.cos(base + i * 0.17), 0, Math.sin(base + i * 0.17)], len: 30, lock: 1 - a.fanT / 0.6, k: 'aim' });
+      for (let i = -2; i <= 2; i++) this.lines.push({ x: a.x, y: a.y + 1.5, z: a.z, dir: [Math.cos(base + i * 0.17), 0, Math.sin(base + i * 0.17)], len: 30, lock: 1 - a.fanT / a.fanFull, k: 'aim' });
       if (a.fanT <= 0) {
         for (let i = -2; i <= 2; i++) { const ang = base + i * 0.17; this.bullet(a, a.x + Math.cos(ang) * 20, a.y + 1.3, a.z + Math.sin(ang) * 20, { err: 0.01, speed: 30 }); }
-        if (a.p2 && !a.again) { a.again = 1; a.fanT = 0.45; a.fanA = t ? Math.atan2(t.z - a.z, t.x - a.x) : base; } else a.again = 0;
+        if (a.p2 && !a.again) { a.again = 1; a.fanT = a.fanFull = 0.45 * this.tune().tele; a.fanA = t ? Math.atan2(t.z - a.z, t.x - a.x) : base; } else a.again = 0;
       }
       return;
     }
     if (a.burst > 0) {
       a.burstT -= dt; a.gesture = 'aim2'; this.still(a);
       if (t) this.face(a, t.x, t.z);
-      if (a.burstT <= 0 && t) { a.burst--; a.burstT = 0.17; const [x, y, z] = this.lead(a, t, 0.9); this.bullet(a, x, y, z, { err: 0.04 }); }
+      if (a.burstT <= 0 && t) { a.burst--; a.burstT = 0.17; const [x, y, z] = this.lead(a, t, 0.9); this.bullet(a, x, y, z, { err: 0.04 * this.tune().err }); }
       return;
     }
     if (a.throwT > 0) {
@@ -551,7 +615,7 @@ export class Combat {
     if (a.cd > 0) return;
     const r = Math.random();
     if (a.p2 && r < 0.3) { a.throwT = 0.5; a.cd = 2.0; a.bang = 0.5; }
-    else if (r < 0.62) { a.fanT = 0.6; a.fanA = Math.atan2(t.z - a.z, t.x - a.x); a.cd = a.p2 ? 1.5 : 2.2; g.sfx('cock', a.d); }
+    else if (r < 0.62) { a.fanT = a.fanFull = 0.6 * this.tune().tele; a.fanA = Math.atan2(t.z - a.z, t.x - a.x); a.cd = a.p2 ? 1.5 : 2.2; g.sfx('cock', a.d); }
     else { a.burst = a.p2 ? 4 : 3; a.burstT = 0.25; a.cd = a.p2 ? 1.3 : 2.0; }
   }
 

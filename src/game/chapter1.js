@@ -22,6 +22,7 @@ const TIPS = [
   'A rifleman shows you the line before the bullet. When it goes white, be somewhere else.',
   'A gunman has six. Count them. Then walk up while he fumbles.',
   'Red kegs. Shoot one when they stand close to it. Not when you do.',
+  'Come up behind one who has not seen you, and the knife makes no sound at all.',
   'A roll goes clean through a bullet. It does not go through a blast. Leave the ring.',
   'Hit one who has not seen you and it counts for more. Night helps.',
   'A rider marks the lane before the charge. Step off it and shoot as they pass.',
@@ -95,7 +96,7 @@ export function chapter1(g) {
         }
         if ((await g.choose('pike', 'Say when, and I will wake you at dark.', [{ label: 'WAIT FOR DARK', key: 'go' }, { label: 'not yet', key: 'no', free: true }])) === 'go') {
           await g.lapse(ST[10].hour, 4.5);
-          g.stage(10, "Night. Crowe's camp is north-west, past Boot Hill.");
+          g.stage(10, "Night. Crowe's camp is north-west, past Boot Hill. Come at them from behind: a knife makes no sound.");
         }
       } else if (st === 15) {
         if (!f.ready) {
@@ -217,7 +218,10 @@ export function chapter1(g) {
     5: () => party('f', [['coyote', -105, -48], ['coyote', -95, -51], ['coyote', -92, -42], ['coyote', -108, -40], ['alpha', -100, -53]]),
     8: () => party('f', [['thug', -48, -3], ['thug', -40, -2], ['gunman', -44, 2.5], ['gunman', -35, 3]]),
     10: () => {
-      party('f', [['gunman', CAMP[0] + 2.5, CAMP[1] + 3.5], ['gunman', CAMP[0] - 3, CAMP[1] - 2.5], ['gunman', CAMP[0] - 7, CAMP[1] + 8], ['thug', CAMP[0] + 6, CAMP[1] - 5], ['thug', CAMP[0] - 5.5, CAMP[1] + 4], ['dyn', CAMP[0] + 8, CAMP[1] + 5], ['rifle', CAMP[0] - 10, CAMP[1] - 9, { post: 1 }]]);
+      // they sit facing their fire, blind to the dark behind them; the rifleman keeps watch outward
+      const at = (dx, dz, out) => ({ yaw: Math.atan2(dz * (out ? -1 : 1), -dx * (out ? -1 : 1)) });
+      party('f', [[2.5, 3.5, 'gunman'], [-3, -2.5, 'gunman'], [-7, 8, 'gunman'], [6, -5, 'thug'], [-5.5, 4, 'thug'], [8, 5, 'dyn'], [-10, -9, 'rifle', 1]]
+        .map(([dx, dz, kind, out]) => [kind, CAMP[0] + dx, CAMP[1] + dz, Object.assign(at(dx, dz, out), out ? { post: 1 } : {})]));
       for (const [x, z] of [[2.2, -3.2], [-4.6, 1.6], [0.6, 6.2]]) C.addKeg(CAMP[0] + x, CAMP[1] + z);
     },
     12: () => party('f', [['rider', 238, 48], ['rider', 247, 66], ['rider', 254, 55], ['gunman', 241, 59], ['gunman', 233, 68], ['dyn', 246, 60]]),
@@ -342,7 +346,7 @@ export function chapter1(g) {
       case 16:
         if (!left()) {
           const f = F();
-          if (f.wave < 3) { f.wave++; g.toast(f.wave === 3 ? '<b>SILAS CROWE</b>' : 'More of them. From both ends.'); wave(f.wave); g.checkpoint(); }
+          if (f.wave < 3) { f.wave++; g.p.hp = Math.min(g.p.max, g.p.hp + Math.ceil(g.p.max * 0.25)); g.float(g.p.x, g.p.y + 2.4, g.p.z, 'breath', [0.6, 1, 0.6]); g.toast(f.wave === 3 ? '<b>SILAS CROWE</b>' : 'More of them. From both ends.'); wave(f.wave); g.checkpoint(); }
           else {
             for (const id of ['pike', 'runner']) { const n = g.npcs[id], a = C.actors.find((o) => o.ent === n.ent); n.down = !a || a.dead; }
             dismiss();

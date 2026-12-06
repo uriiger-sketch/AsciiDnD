@@ -38,6 +38,16 @@ those and not being there:
 You aim by marking: hold FIRE to shoot whoever is in the `[ ]`, or tap an enemy to choose. Moving
 spreads your shots; standing still gets you hit. Six rounds, then you are loading.
 
+**Hard but fair.** However many of them there are, only a couple attack you at the same moment;
+the rest move, flank and wait their turn. Someone who has just spotted you takes a moment to
+react, and a gunman's (or a rifleman's) first shot is a warning that kicks dust at your feet.
+At night, men sitting by their fire are blind to the dark beyond it, and anyone who has not seen
+you only sees what is in front of them: come up behind one with the knife and it makes no sound.
+Out of a fight you get your breath back, part of the way. Three settings, chosen in the ledger
+(`[=]`) and offered on the death screen after a second death in the same place:
+**GREENHORN** (one attacker at a time, softer hits, full breath back), **GUNFIGHTER** (the
+default), **DEAD OR ALIVE** (more of them at once, no breath back, Crowe at full strength).
+
 **What you do, you become.** Eight deeds (reload under fire, kill with the last round, kill from
 the saddle, win at a quarter health ...) each earn a name and a lasting edge.
 
@@ -68,6 +78,7 @@ npm run playtest -- --shots   # the same, saving a picture of every fight to sho
 node scripts/stage.cjs 14 shots/falls.png          # jump to one stage and take a still
 node scripts/phoneshot.cjs                         # phone-sized stills of the HUD, talk, ledger
 node scripts/inputtest.cjs                         # real touches, keys and mouse against the controls
+node scripts/balance.cjs novice 10,16 4 normal   # plays big fights again and again, counts the deaths
 npm run shot -- shots/out.png "shot=main&ui=0" 1280 720 3     # an engine still
 ```
 

@@ -81,6 +81,7 @@ const fs = require('fs');
         const g = window.__game, d = g.dot;
         g.auto = false; g.teleport(d.x + 2, d.z + 2); window.__step(0.05, 2);
         const a = g.context() && g.context().label; g.act(); const x0 = g.p.x, z0 = g.p.z;
+        g.cam.yaw = 0; g.engine.cam.yaw = 0; g.lastLook = performance.now(); // ride north, into open country, not at the barn
         g.in.my = 1; window.__step(0.05, 60); g.in.my = 0;
         const rode = Math.hypot(g.p.x - x0, g.p.z - z0), mounted = g.p.mounted;
         const b = g.context() && g.context().label; g.act(); window.__step(0.05, 2);

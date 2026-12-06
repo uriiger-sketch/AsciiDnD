@@ -156,7 +156,8 @@ async function start() {
   }
   // in the game, slow motion stretches the world's seconds but not the wall clock's
   const scale = () => (mode === 'game' ? game.timeScale : 1);
-  window.__step = (dt, n = 1) => { for (let i = 0; i < n; i++) { if (mode === 'game') game.real(dt); const d = dt * scale(); engine.time += d; step(d); } };
+  // stepping without drawing still moves the sky, so tests see the real hour (night is darker)
+  window.__step = (dt, n = 1) => { for (let i = 0; i < n; i++) { if (mode === 'game') game.real(dt); const d = dt * scale(); engine.time += d; engine.atmo.update(d); step(d); } };
   const warm = num('warm', TEST ? 1.5 : 0);
   for (let t = 0; t < warm; t += 1 / 30) { engine.time += 1 / 30; step(1 / 30); }
 
