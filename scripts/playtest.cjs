@@ -1,5 +1,5 @@
-// Plays chapter one from the rails to the last shot in headless Chromium, with a simple
-// gunfighter at the controls, and checks every stage is reached.
+// Plays both chapters, from the rails to the foot of the canyon wall, in headless Chromium, with
+// a simple gunfighter at the controls, and checks every stage is reached.
 //   node scripts/playtest.cjs [--shots]      (--shots also saves pictures to shots/)
 const { chromium } = require('playwright');
 const path = require('path');
@@ -70,11 +70,12 @@ const fs = require('fs');
   };
 
   let fail = 0;
+  const LAST = 28, FIGHTS = [1, 5, 8, 10, 12, 14, 16, 19, 21, 24, 27];
   const check = (ok, msg) => { if (!ok) { fail++; console.log('  FAIL: ' + msg); } };
   await shot('00-wake');
   for (let guard = 0; guard < 40; guard++) {
     const st = await page.evaluate(() => window.__game.S.stage);
-    if (st >= 17) break;
+    if (st >= LAST) break;
     // side business, once each, between the fights
     if (st === 7) {
       const r = await page.evaluate(async () => {
@@ -113,20 +114,33 @@ const fs = require('fs');
       console.log('town:', JSON.stringify(s));
       check(s.have && s.have.guns.includes('shotgun') && s.have.armor === 1 && s.have.items.dynamite >= 1, 'the shop sells');
     }
-    const r = await page.evaluate((b) => window.T.play(b), st === 16 ? 600 : 300);
+    if (st === 23) {
+      // chapter two's shop: Bram rivets plate into the vest
+      const r = await page.evaluate(async () => {
+        const g = window.__game, n = g.npcs, S = g.S;
+        S.money += 45;
+        const label = await window.T.use(n.bram.x, n.bram.z);
+        g.checkpoint();
+        return { label, armor: S.armor, max: S.max, dynamite: S.items.dynamite, log: g.chapter.journal().map((e) => (e.done ? 'x ' : '> ') + e.text) };
+      });
+      console.log('bram:', JSON.stringify(r));
+      check(r.armor === 2, 'Bram plates the vest');
+      check(r.log.length >= 9 && r.log[r.log.length - 1].startsWith('> '), 'the ledger keeps the trail');
+    }
+    const r = await page.evaluate((b) => window.T.play(b), [16, 24, 27].includes(st) ? 600 : 300);
     console.log(JSON.stringify(r));
     check(!r.err, 'error: ' + r.err);
-    if ([1, 5, 8, 10, 12, 14, 16].includes(r.to)) {
+    if (FIGHTS.includes(r.to)) {
       // let the fight get going, then take its picture
       if (shots) { await page.evaluate(() => { const g = window.__game, T = window.T; const hp = g.p.hp; for (let i = 0; i < 400 && !(g.combat.hot && g.combat.bullets.length + g.combat.lines.length + (g.target ? 1 : 0) > 0 && i > 60); i++) { window.__step(0.05, 1); } }); await shot(String(r.to).padStart(2, '0') + '-fight'); }
     }
     if (r.to === r.from) { check(false, `stuck at stage ${r.from}`); break; }
   }
-  await shot('17-after');
+  await shot('28-after');
   const end = await page.evaluate(() => { const g = window.__game, S = g.S; return { stage: S.stage, stats: S.stats, perks: Object.keys(S.perks), deeds: S.deeds, assist: window.T.assist, log: window.T.log, err: window.__error || null }; });
   console.log(end.log.join('\n'));
   console.log(JSON.stringify({ stage: end.stage, stats: end.stats, perks: end.perks, deeds: end.deeds, assist: end.assist }));
-  check(end.stage === 17, 'the chapter did not finish');
+  check(end.stage === LAST, 'the story did not finish');
   check(!end.err, 'error: ' + end.err);
   // dying and coming back
   const again = await page.evaluate(async () => {
@@ -140,6 +154,28 @@ const fs = require('fs');
   });
   console.log('retry:', JSON.stringify(again));
   check(again.deaths === 1 && again.alive && again.hp > 0, 'dying and trying again');
+  // a save that ended with chapter one rides on into chapter two at Pike's door
+  const on = await page.evaluate(async () => {
+    const g = window.__game;
+    g.S.stage = 17; g.checkpoint(); g.retry();
+    const a = g.chapter.objective().text;
+    const r = await window.T.play(60);
+    return { a, to: r.to, kick: g.chapter.kick(), err: r.err };
+  });
+  console.log('old save:', JSON.stringify(on));
+  check(on.to === 19 && /mesa/.test(on.kick) && !on.err, 'an old save carries on into chapter two');
+  // three charges blown: the wall goes, and the night starts again
+  const wall = await page.evaluate(async () => {
+    const g = window.__game, C = g.combat;
+    g.auto = false;
+    g.S.stage = 27; g.S.flags.w27 = 1; g.S.flags.blown = 0; g.teleport(372, -380); g.checkpoint(); g.retry();
+    const foes = C.alive('f'), ally = C.actors.some((a) => a.team === 0 && !a.dead), sites = C.sites.length;
+    C.blown = 3;
+    for (let i = 0; i < 40; i++) { window.__step(0.05, 1); await new Promise((r) => setTimeout(r, 0)); }
+    return { foes, ally, sites, blownAfter: C.blown, stage: g.S.stage, busy: g.busy, alive: !g.p.dead, err: window.__error || null };
+  });
+  console.log('wall:', JSON.stringify(wall));
+  check(wall.foes === 10 && wall.ally && wall.sites === 5 && wall.blownAfter === 0 && wall.stage === 27 && !wall.busy && !wall.err, 'losing the wall starts the night again');
   if (logs.length) console.log(logs.slice(0, 20).join('\n'));
   check(!logs.length, 'console errors');
   console.log(fail ? `${fail} FAILED` : 'ALL PASSED');

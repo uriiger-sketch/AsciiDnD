@@ -20,7 +20,7 @@ export const FAM = { cloth: RAMP.FIG_CH, hide: RAMP.FIG_HH, fur: RAMP.FIG_FH, sk
 const SILVER = srgb(0xd8dce4), GOLD = srgb(0xe8b84a), BRASS = srgb(0xc8963c);
 
 // o: { skin, shirt, pants, boots, hair, hat: 'wide'|'bowler'|'bonnet'|null, hatCol, dress, apron,
-//      coat, bandana, star, beard, duster, conchos, bandolier: 1 | 2 }  (colours are sRGB hex)
+//      coat, bandana, star, beard, duster, conchos, bandolier: 1 | 2, sledge, plate }  (colours are sRGB hex)
 export function person(o = {}) {
   const s = new Sculpt();
   const c = (hex, d) => srgb(hex ?? d);
@@ -104,6 +104,13 @@ export function person(o = {}) {
   if (o.gun2) s.capsule([0.04, 0.82, 0.27], [0.07, 0.56, 0.27], 0.04, { ...iron, bone: HB.laL });
   if (o.rifle) { s.capsule([0.0, 1.0, -0.27], [0.08, 0.22, -0.27], 0.035, { ...iron, bone: HB.raL }); s.capsule([0.0, 1.05, -0.27], [-0.03, 1.22, -0.27], 0.05, { ...iron, color: grip, bone: HB.raL }); }
   if (o.blade) s.cone([0.04, 0.82, -0.27], [0.1, 0.5, -0.27], 0.035, 0.012, { color: srgb(0xc8ccd4), fam: FAM.cloth, grain: 'axis', flags: SOLID, k: 0, bone: HB.raL, emis: 0.12 });
+  // a spike maul: a long ash handle and an iron head, swung from the right hand
+  if (o.sledge) {
+    s.capsule([0.03, 0.9, -0.27], [0.12, 0.16, -0.27], 0.03, { color: srgb(0xb39874), fam: FAM.cloth, grain: 'axis', flags: SOLID, k: 0, bone: HB.raL });
+    s.box([0.13, 0.12, -0.27], [0.1, 0.075, 0.17], 0.02, { color: srgb(0x53535a), ramp: RAMP.METAL_IRON, flags: SOLID, k: 0, bone: HB.raL, emis: 0.06 });
+  }
+  // boiler plate strapped to the left forearm: riveted iron, held between him and you
+  if (o.plate) s.box([0.13, 1.0, 0.33], [0.035, 0.36, 0.25], 0.02, { color: srgb(0x6a6a72), ramp: RAMP.METAL_IRON, flags: SOLID, k: 0, bone: HB.laL, emis: 0.05 });
   if (!o.dress) {
     for (const [z, u, l] of [[1, HB.llU, HB.llL], [-1, HB.rlU, HB.rlL]]) {
       s.cone([0, 0.93, 0.1 * z], [0, 0.5, 0.11 * z], 0.095, 0.08, cloth(pants, u, 0.05));
