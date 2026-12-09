@@ -4,7 +4,8 @@ import { Sculpt } from '../engine/sculpt.js';
 import { Template, FLAG, MAX_BONES } from '../engine/batch.js';
 import { RAMP, G } from '../engine/atlas.js';
 import { FAM } from './people.js';
-import { m4, srgb, TAU, clamp } from '../engine/math.js';
+import { m4, srgb, TAU, clamp, lerp, smoothstep } from '../engine/math.js';
+import { Springs, Drag, joint } from './motion.js';
 import { KIND } from '../engine/particles.js';
 import * as P from './props.js';
 
@@ -108,37 +109,98 @@ export function horseAndRider(coatHex = 0x7d4c2c, serape = [0xa33a2a, 0xd9c08a, 
   return s.bake({ res: 0.06, seed: 99 });
 }
 
-const _r = m4.create(), _t = m4.create();
-function setBone(bones, i, parent, pivot, angle, ax = 0, ay = 0, az = 1) {
-  m4.rotationAbout(_r, pivot, ax, ay, az, angle);
-  const out = bones.subarray(i * 16, i * 16 + 16);
-  if (parent < 0) out.set(_r);
-  else m4.mul(out, bones.subarray(parent * 16, parent * 16 + 16), _r);
-}
+const _r = m4.create();
 
-// Pose the skeleton. phase: stride 0..1, gait: 0 standing .. 1 full gallop.
-export function poseHorse(bones, phase, gait, time) {
-  const s = (o) => Math.sin(TAU * (phase + o));
-  const idle = 1 - gait;
-  // body: pitch and bob, baked into the root bone
-  m4.rotationAbout(_r, PIV.body, 0, 0, 1, 0.07 * gait * s(0.05));
-  m4.translation(_t, 0, gait * 0.1 * s(0.2) + idle * 0.008 * Math.sin(time * 1.6), 0);
-  m4.mul(bones.subarray(0, 16), _t, _r);
-  setBone(bones, B.neck, B.body, PIV.neck, gait * (-0.28 + 0.13 * s(0.3)) + idle * 0.06 * Math.sin(time * 0.7));
-  setBone(bones, B.head, B.neck, PIV.head, gait * (0.2 - 0.1 * s(0.3)) + idle * 0.1 * Math.sin(time * 0.9 + 1));
-  setBone(bones, B.tail, B.body, PIV.tail, gait * (-1.0 + 0.2 * s(0.1)) + idle * 0.1 * Math.sin(time * 2.3));
-  const legs = [[B.flU, B.flL, PIV.flU, PIV.flL, 0.5, 1], [B.frU, B.frL, PIV.frU, PIV.frL, 0.62, 1], [B.hlU, B.hlL, PIV.hlU, PIV.hlL, 0.0, 0], [B.hrU, B.hrL, PIV.hrU, PIV.hrL, 0.12, 0]];
-  for (const [u, l, pu, pl, off, front] of legs) {
-    const sw = s(off), lift = Math.max(0, Math.sin(TAU * (phase + off) + 1.25));
-    setBone(bones, u, B.body, pu, gait * (front ? 0.78 * sw + 0.12 : 0.66 * sw - 0.1));
-    setBone(bones, l, u, pl, gait * (front ? -1.35 * lift : 0.95 * lift - 0.25 * Math.max(0, -sw)));
+// ------------------------------------------------------------------ motion
+//
+// A horse (and, drawn small, a coyote) moves by its speed: a four-beat walk, a trot on the
+// diagonals, a gallop with the hind feet landing together and the fore feet after. The beats
+// slide from one gait to the next as it speeds up; the neck, the tail and the rider follow.
+const HC = { g: 0, trot: 1, gal: 2, bank: 3, graze: 4, leap: 5, crouch: 6, lax: 7, nod: 8, look: 9, kp: 10, kr: 11, limp: 12 };
+
+export class HorseRig {
+  constructor(seed = 0, o = {}) {
+    this.s = new Springs(14);
+    this.seed = seed;
+    this.phase = (seed * 0.61) % 1;
+    this.yaw = null; this.yawRate = 0;
+    this.drag = new Drag(o.drag ?? 0.05, 0.012);
   }
-  setBone(bones, B.torso, B.body, PIV.torso, gait * (-0.3 - 0.08 * s(0.45)));
-  setBone(bones, B.rhead, B.torso, PIV.rhead, gait * (0.22 + 0.06 * s(0.45)) + idle * 0.15 * Math.sin(time * 0.4), 0, idle, gait);
-  for (const [u, l, pu, pl] of [[B.laU, B.laL, PIV.laU, PIV.laL], [B.raU, B.raL, PIV.raU, PIV.raL]]) {
-    setBone(bones, u, B.torso, pu, gait * (0.25 + 0.1 * s(0.3)));
-    setBone(bones, l, u, pl, gait * 0.12 * s(0.35));
+  // A blow: the body shies from it. (wx, wz) is the way it was travelling, in the world.
+  kick(wx, wz, k = 1) {
+    const y = this.yaw || 0, c = Math.cos(y), s = Math.sin(y), l = Math.hypot(wx, wz) || 1;
+    this.s.kick(HC.kp, ((wx * c - wz * s) / l) * 2.6 * k);
+    this.s.kick(HC.kr, ((wx * s + wz * c) / l) * 3.4 * k);
   }
+}
+const LOOSE = new HorseRig();
+
+// q: { vx, vz (world), yaw, time, pace (its flat-out speed), quick (shorter legs step faster),
+//      graze (head down, at ease), leap (in the air, stretched), crouch (gathered to spring), look (rider's head),
+//      dead (seconds since: the legs fold under it) }
+export function poseHorse(bones, q, rig, dt = 0) {
+  if (!rig) { rig = LOOSE; rig.s.fresh = true; rig.yaw = null; }
+  const S = rig.s, t = q.time + rig.seed * 3.1;
+  const yaw = q.yaw || 0, vx = q.vx || 0, vz = q.vz || 0, speed = Math.hypot(vx, vz), pace = q.pace || 12;
+  const vf = vx * Math.cos(yaw) - vz * Math.sin(yaw);
+  if (rig.yaw === null) rig.yaw = yaw;
+  const dyaw = Math.atan2(Math.sin(yaw - rig.yaw), Math.cos(yaw - rig.yaw));
+  rig.yaw = yaw;
+  if (dt > 0) rig.yawRate += (clamp(dyaw / dt, -6, 6) - rig.yawRate) * Math.min(1, dt * 6);
+  const dead = q.dead || 0;
+  const u = clamp(speed / pace, 0, 1.1), going = speed > 0.3 && !dead;
+  const g = S.to(HC.g, going ? clamp(u / 0.12, 0, 1) : 0, 8, 1, dt);
+  const trot = S.to(HC.trot, smoothstep(0.2, 0.42, u), 6, 1, dt), gal = S.to(HC.gal, smoothstep(0.5, 0.78, u), 6, 1, dt);
+  if (going && dt > 0) rig.phase = (rig.phase + (0.9 + 1.5 * Math.min(1, u)) * (q.quick || 1) * dt) % 1;
+  const mix = (a, b, c) => lerp(lerp(a, b, trot), c, gal);
+  const s = (o) => Math.sin(TAU * (rig.phase + o)), idle = 1 - g;
+  const leap = S.to(HC.leap, q.leap && !dead ? 1 : 0, 22, 0.8, dt), crouch = S.to(HC.crouch, q.crouch && !dead ? 1 : 0, 11, 0.7, dt);
+  const limp = S.to(HC.limp, dead ? 1 : 0, 9, 0.6, dt);
+  const kp = clamp(S.to(HC.kp, 0, 12, 0.35, dt), -0.3, 0.3), kr = clamp(S.to(HC.kr, 0, 12, 0.35, dt), -0.35, 0.35);
+  const graze = S.to(HC.graze, q.graze && !going ? 1 : 0, 2.2, 1, dt);
+  // the rein of its own weight: the nose dips as it pulls up, lifts as it goes
+  const lax = S.to(HC.lax, vf, 4, 1, dt), nod = S.to(HC.nod, clamp((vf - lax) * 0.02, -0.14, 0.14), 7, 0.5, dt);
+  const bank = S.to(HC.bank, clamp(-rig.yawRate * speed * 0.011, -0.24, 0.24), 6, 0.8, dt);
+
+  // body: rocks in a gallop, bounces twice a stride at a trot, barely moves at a walk
+  const rz = g * gal * 0.07 * s(0.05) + nod * 0.5 + leap * 0.14 - crouch * 0.1;
+  const bob = g * (gal * 0.1 * s(0.2) + trot * (1 - gal) * 0.035 * Math.sin(2 * TAU * rig.phase) + (1 - trot) * 0.012 * Math.sin(2 * TAU * rig.phase)) + idle * 0.008 * Math.sin(t * 1.6) - crouch * 0.2 + leap * 0.06;
+  joint(bones, B.body, -1, PIV.body, rz - kp * 0.5, 0, bank + kr);
+  bones[13] += bob;
+  const walkNod = g * (1 - trot) * 0.08 * Math.sin(2 * TAU * rig.phase + 1);
+  joint(bones, B.neck, B.body, PIV.neck, g * gal * (-0.28 + 0.13 * s(0.3)) + walkNod + idle * 0.06 * Math.sin(t * 0.7) - graze * 1.05 - nod + leap * -0.2 + crouch * -0.25 + kp * 0.8 - limp * 0.55, idle * (1 - graze) * (1 - limp) * 0.12 * Math.sin(t * 0.23 + 1) - kr * 0.6);
+  joint(bones, B.head, B.neck, PIV.head, g * gal * (0.2 - 0.1 * s(0.3)) - walkNod * 0.6 + idle * 0.1 * Math.sin(t * 0.9 + 1) + graze * (0.25 + 0.06 * Math.sin(t * 5.1)) + crouch * 0.25);
+  // the tail streams out behind a gallop, and at rest swishes now and then at a fly
+  const swish = idle * smoothstep(0.55, 0.95, Math.sin(t * 0.61 + 2)) * Math.sin(t * 6.3);
+  joint(bones, B.tail, B.body, PIV.tail, g * (gal * (-1.0 + 0.2 * s(0.1)) - trot * (1 - gal) * 0.4 - (1 - trot) * 0.08) + idle * 0.1 * Math.sin(t * 2.3) - leap * 0.7, swish * 0.3 + bank * -1.2, swish * 0.25);
+
+  // legs: when each comes down is what makes the gait
+  const aF = g * mix(0.3, 0.52, 0.78), aH = g * mix(0.26, 0.44, 0.66), kF = g * mix(0.62, 1.05, 1.35), kH = g * mix(0.42, 0.72, 0.95);
+  const off = [mix(0.25, 0.5, 0.5), mix(0.75, 1.0, 0.62), 0, mix(0.5, 0.5, 0.12)];
+  const legs = [[B.flU, B.flL, PIV.flU, PIV.flL, 1], [B.frU, B.frL, PIV.frU, PIV.frL, 1], [B.hlU, B.hlL, PIV.hlU, PIV.hlL, 0], [B.hrU, B.hrL, PIV.hrU, PIV.hrL, 0]];
+  const rest = idle * (1 - graze * 0.5) * smoothstep(0.2, 0.8, Math.sin(t * 0.19 + rig.seed)); // a hind foot cocked, resting
+  for (let i = 0; i < 4; i++) {
+    const [ub, lb, pu, pl, front] = legs[i];
+    const sw = s(off[i]), lift = Math.max(0, Math.sin(TAU * (rig.phase + off[i]) + 1.25));
+    let up = front ? aF * sw + g * gal * 0.12 : aH * sw - g * gal * 0.1;
+    let lo = front ? -kF * lift : kH * lift - g * 0.25 * Math.max(0, -sw);
+    if (i === 3) { up += rest * 0.16; lo += rest * 0.34; }
+    if (leap > 0.001) { up = lerp(up, front ? 1.05 : -0.95, leap); lo = lerp(lo, front ? -0.35 : 0.3, leap); }
+    if (crouch > 0.001) { up += crouch * (front ? 0.5 : -0.45); lo += crouch * (front ? -1.0 : 0.95); }
+    if (limp > 0.001) { up = lerp(up, front ? 0.55 : -0.4, limp); lo = lerp(lo, front ? -1.3 : 1.05, limp); }
+    joint(bones, ub, B.body, pu, up);
+    joint(bones, lb, ub, pl, lo);
+  }
+  // the rider: forward over the neck in a gallop, rising to a trot, upright against a turn
+  joint(bones, B.torso, B.body, PIV.torso, g * (gal * (-0.3 - 0.08 * s(0.45)) + trot * (1 - gal) * (-0.1 + 0.05 * Math.sin(2 * TAU * rig.phase + 0.5))) + nod * 1.2, 0, -bank * 0.6);
+  const look = S.to(HC.look, q.look !== undefined ? clamp(q.look, -1.3, 1.3) : idle * 0.4 * Math.sin(t * 0.4), 6, 0.8, dt);
+  joint(bones, B.rhead, B.torso, PIV.rhead, g * gal * (0.22 + 0.06 * s(0.45)), look);
+  for (const [ub, lb, pu, pl] of [[B.laU, B.laL, PIV.laU, PIV.laL], [B.raU, B.raL, PIV.raU, PIV.raL]]) {
+    joint(bones, ub, B.torso, pu, g * (gal * (0.25 + 0.1 * s(0.3)) + trot * (1 - gal) * 0.08 * Math.sin(2 * TAU * rig.phase)));
+    joint(bones, lb, ub, pl, g * gal * 0.12 * s(0.35));
+  }
+  if (rig !== LOOSE) rig.drag.update(vx, vz, dt, 1.2);
+  S.fresh = false;
 }
 
 // Closed Catmull-Rom loop through 2D points.
@@ -176,10 +238,11 @@ export class Rider {
     this.pos = [p[0], y, p[1]];
     this.heading = [hx, hz];
     const gait = clamp(this.speed / 9, 0, 1);
-    this.phase = (this.phase + dt * (0.9 + this.speed * 0.125)) % 1;
-    poseHorse(this.e.bones, this.phase, gait, engine.time);
+    const hyaw = Math.atan2(-hz, hx);
+    poseHorse(this.e.bones, { vx: hx * this.speed, vz: hz * this.speed, yaw: hyaw, time: engine.time, pace: 12 }, this.rig || (this.rig = new HorseRig(this.u)), dt);
+    this.e.drag = this.rig.drag.out;
     const m = this.e.model;
-    m4.rotation(m, 0, 1, 0, Math.atan2(-hz, hx));
+    m4.rotation(m, 0, 1, 0, hyaw);
     m4.rotation(_r, 0, 0, 1, Math.atan(slope) * 0.8);
     m4.mul(m, m, _r);
     m[12] = p[0]; m[13] = y + 0.02; m[14] = p[1];

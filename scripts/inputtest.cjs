@@ -304,6 +304,69 @@ const st = (page) => page.evaluate(() => { const g = window.__game, p = g.p; ret
     await page.keyboard.press('h');
     check((await page.evaluate(() => document.getElementById('bFire').dataset.k)) === 'CLICK', 'and a key gives the screen back to the keyboard');
 
+    // ---- how bodies move
+    console.log('motion');
+    const mo = await page.evaluate(() => {
+      const g = window.__game, p = g.p, C = g.combat, len = (v) => Math.hypot(v[0], v[1], v[2]);
+      window.__pause = true;
+      C.clear(); g.auto = false; g.walk = null; g.in.fire = false;
+      g.teleport(-6, 150);
+      window.__step(0.05, 10);
+      const r = {};
+      // running: the stride turns over, the body leans, and loose cloth trails
+      const ph0 = g.rig.phase;
+      g.in.my = 1; window.__step(1 / 60, 60);
+      r.stride = g.rig.g; r.turned = g.rig.phase !== ph0; r.back0 = g.rig.back; r.trail = len(g.ent.drag);
+      // held facing one way and pushed the other, the stride runs backwards
+      p.yaw = Math.atan2(p.vz, -p.vx); p.fireCd = 9;
+      window.__step(1 / 60, 30);
+      r.back = g.rig.back;
+      p.fireCd = 0; g.in.my = 0; window.__step(1 / 60, 150);
+      r.rest = g.rig.g; r.settled = len(g.ent.drag);
+      // a blow rocks the chest the way it was going
+      const chest = () => Array.from(g.ent.bones.subarray(160, 176));
+      const c0 = chest();
+      p.hp = p.max; p.inv = 0; g.hitPlayer(1, { x: p.x + Math.cos(p.yaw) * 5, z: p.z - Math.sin(p.yaw) * 5 });
+      window.__step(1 / 60, 6);
+      const c1 = chest();
+      r.rock = Math.max(...c0.map((v, i) => Math.abs(v - c1[i])));
+      p.hp = p.max; window.__step(1 / 60, 90);
+      // a man shot from the west falls to the east
+      const a = C.spawn('gunman', p.x + 4, p.z, {});
+      window.__step(1 / 60, 3);
+      C.damage(a, 99, { from: [a.x - 6, a.z], by: 'p', how: 'gun' });
+      for (let i = 0; i < 400 && a.deadT < 0.6; i++) window.__step(1 / 60, 1);
+      r.fell = a.ent.model[4]; r.up = a.ent.model[5];
+      window.__step(1 / 30, 120);
+      // a coyote shies from a blow instead of breaking the game
+      const co = C.spawn('coyote', p.x + 6, p.z + 2, {});
+      window.__step(1 / 60, 3);
+      C.damage(co, 1, { from: [p.x, p.z], by: 'p', how: 'gun' });
+      window.__step(1 / 60, 3);
+      r.shy = !!co.rig && co.hp > 0;
+      C.clear();
+      // in the saddle: three gaits, and a mane that streams
+      g.S.horse = 1; g.dot.x = p.x + 1.5; g.dot.z = p.z; g.mount();
+      g.in.my = 1; window.__step(1 / 60, 240);
+      r.mane = len(g.rideEnt.drag); r.gallop = Math.hypot(p.vx, p.vz);
+      g.in.my = 0; window.__step(1 / 60, 120); g.dismount && g.dismount();
+      // someone with empty hands touches their hat when you come up
+      const n = g.npcs.pike;
+      g.teleport(n.x + 30, n.z + 30); window.__step(0.1, 60);
+      g.teleport(n.x + 2.5, n.z + 2.5); window.__step(1 / 60, 4);
+      r.tip = n.tipT > 0;
+      window.__pause = false;
+      return r;
+    });
+    check(mo.stride > 0.9 && mo.turned && !mo.back0, `running, the stride turns over (${mo.stride.toFixed(2)})`);
+    check(mo.trail > 0.8 && mo.settled < 0.15, `loose cloth trails a runner, and hangs still when they stop (${mo.trail.toFixed(2)} m, then ${mo.settled.toFixed(2)})`);
+    check(mo.back === true && mo.rest < 0.05, 'pushed back while facing forward, the stride runs in reverse');
+    check(mo.rock > 0.02, `a blow rocks the body (${mo.rock.toFixed(3)})`);
+    check(mo.fell > 0.6 && mo.up < 0.6, `a man shot from the west falls to the east (${mo.fell.toFixed(2)})`);
+    check(mo.shy, 'a coyote shies from a blow');
+    check(mo.mane > 0.3 && mo.gallop > 9, `at a gallop the mane streams (${mo.mane.toFixed(2)} m at ${mo.gallop.toFixed(1)} m/s)`);
+    check(mo.tip, 'the sheriff touches his hat as you come up');
+
     // ---- the title by keys
     await page.evaluate(() => window.__game.checkpoint());
     await page.evaluate(() => window.__mode.toTitle());

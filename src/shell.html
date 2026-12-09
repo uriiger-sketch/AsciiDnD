@@ -142,6 +142,24 @@
   #dlgText { font-size: 15px; line-height: 1.5; min-height: 4.5em; text-wrap: pretty; white-space: pre-line; }
   #dlgMore { color: var(--faint); letter-spacing: 0.2em; text-align: right; animation: blink 1.1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0.25; } }
+  /* ---- nothing on the glass just appears: panels lift into place, buttons give under the thumb ---- */
+  @keyframes lift { from { opacity: 0; transform: translateY(14px); } }
+  @keyframes settle { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
+  @keyframes veil { from { opacity: 0; } }
+  @keyframes fresh { 0% { color: #fff4dc; text-shadow: 0 0 12px var(--ember); } 100% { text-shadow: none; } }
+  #dlg:not([hidden]) { animation: lift 0.2s ease-out both; }
+  #dlgOpts .verb { animation: lift 0.22s ease-out both; }
+  #dlgOpts .verb:nth-child(2) { animation-delay: 0.035s; } #dlgOpts .verb:nth-child(3) { animation-delay: 0.07s; } #dlgOpts .verb:nth-child(4) { animation-delay: 0.105s; }
+  #dlgOpts .verb:nth-child(5) { animation-delay: 0.14s; } #dlgOpts .verb:nth-child(n+6) { animation-delay: 0.175s; }
+  #card:not([hidden]) { animation: veil 0.35s ease-out both; } #card:not([hidden]) > * { animation: settle 0.42s 0.05s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  #journal:not([hidden]) { animation: veil 0.16s ease-out both; } #journal:not([hidden]) .in { animation: settle 0.24s ease-out both; }
+  #objText.fresh { animation: fresh 1.4s ease-out both; }
+  .btn, .slot, .verb, #bAct, #objGo { transition: transform 0.09s ease-out, background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, outline-color 0.14s ease; }
+  .btn.down { transform: scale(0.93); } .btn.big.down { transform: scale(0.95); } .verb:active, #bAct:active, .slot:active { transform: scale(0.96); }
+  #hpGhost { color: #fff2d8; text-shadow: 0 0 9px var(--blood); }
+  #hpOn { transition: color 0.6s ease; } #hpOn.gain { color: #a6e8a0; transition: none; }
+  #gunAmmo { transition: color 0.3s ease; }
+  @media (prefers-reduced-motion: reduce) { #dlg:not([hidden]), #dlgOpts .verb, #card:not([hidden]), #card:not([hidden]) > *, #journal:not([hidden]), #journal:not([hidden]) .in, #objText.fresh { animation: none; } .btn, .slot, .verb, #bAct, #objGo { transition: none; } }
   #dlgOpts { display: flex; flex-wrap: wrap; gap: 7px; counter-reset: opt; }
   #dlgOpts .verb { counter-increment: opt; }
   body[data-dev="keys"] #dlgOpts .verb::before { content: counter(opt) " "; color: var(--faint); font-weight: 400; letter-spacing: 0; margin-right: 5px; }
@@ -236,7 +254,7 @@
     </div>
     <div id="status" class="gut">
       <div id="vitals">
-        <span><span class="dim">HP </span><span id="hpOn"></span><span id="hpOff"></span><span id="hpNum" class="dim"></span></span>
+        <span><span class="dim">HP </span><span id="hpOn"></span><span id="hpGhost"></span><span id="hpOff"></span><span id="hpNum" class="dim"></span></span>
         <span id="barTitle"><span id="gunName"></span><span id="gunAmmo"></span></span>
         <span id="purse"></span>
       </div>

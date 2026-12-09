@@ -117,7 +117,7 @@ npm run playtest     # a simple gunfighter plays both chapters start to finish i
 npm run playtest -- --shots   # the same, saving a picture of every fight to shots/
 node scripts/stage.cjs 14 shots/falls.png          # jump to one stage and take a still
 node scripts/phoneshot.cjs                         # phone-sized stills of the HUD, talk, ledger
-node scripts/inputtest.cjs                         # real touches, keys, mouse and a mocked gamepad against the controls
+node scripts/inputtest.cjs                         # real touches, keys, mouse and a mocked gamepad against the controls, and how bodies move
 node scripts/balance.cjs novice 19,21,24,27 4 normal   # plays big fights again and again, counts the tries lost
 npm run shot -- shots/out.png "shot=main&ui=0" 1280 720 3     # an engine still
 ```
@@ -203,12 +203,36 @@ deploys (or run the workflow by hand from the Actions tab).
 22. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
     their own glyphs, short-lived lights for muzzle flashes and blasts, tracers, shock rings,
     camera shake, a slow-motion sepia beat on the last kill of a fight.
+23. **Bodies move by springs, not by clips.** No figure has an animation file. Each keeps a small
+    rig: a stride that turns over with the ground it covers, and a bank of damped springs between
+    what it wants to do and where its bones are. So a gun comes up with a little overshoot,
+    weight leans into a run and back against a stop, hips turn toward a sidestep while the
+    shoulders stay on the target, the stride runs in reverse when you back away, a head finds
+    whoever it is watching before the feet turn, a blow rocks the body the way the bullet was
+    going, and a dead man falls that way with his limbs gone slack. A powder man goes down on
+    one knee to set his charge; a townsman with empty hands touches his hat as you come up.
+24. **Horses have gaits.** A four-beat walk, a trot on the diagonals, a gallop with the hind feet
+    landing together: the beats slide from one to the next with speed. They bank into a turn,
+    nod as they pull up, cock a hind foot at rest, and Dot puts her head down to graze when she
+    is left alone. A coyote gathers itself and goes through the air stretched out.
+25. **Cloth and hair have weight.** Coat tails, a dress, a neckerchief's knot, manes and tails
+    trail whatever carries them, flutter harder the faster they are dragged, and swing on past
+    when it stops: one lagging spring per figure, applied per glyph in the vertex shader.
+26. **Small things that seat it.** A soft dark patch under everyone who stands on the ground; dust
+    from each footfall, spray in the creek; empties tumbling out of a revolver as it is opened and
+    one flung from the lever gun at every shot; a thread of smoke off a barrel that has just
+    spoken. Health bars keep what was just lost lit for a beat before it drains, the mark closes
+    in on whoever you choose, a kill holds the world still for three frames, the view opens a
+    little at a gallop. The frame clock is steadied against timer jitter, panels lift into place
+    and buttons give under the thumb (the HUD's motion, the hold on a kill and the widening
+    view are all off under `prefers-reduced-motion`).
 
 ## Layout
 
 ```
 src/engine/   atlas, glsl, terrain, batch, sculpt, shadows, sky, particles, text, post, atmosphere
-src/world/    land (terrain), props, town (buildings + signs), people, actors (horses), world
+src/world/    land (terrain), props, town (buildings + signs), people (figures and their rig),
+              actors (horses and their gaits), motion (springs, joints, falls, cloth drag), world
 src/game/     game (you, guns, camera), combat (enemies, bullets, dynamite, charges), chapter1,
               chapter2, ui (HUD, menus, focus), pad (gamepad), signs, sfx
 src/tour.js   the engine showcase        src/main.js   boot, title, mode switching

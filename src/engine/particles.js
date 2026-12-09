@@ -388,6 +388,10 @@ export const KIND = {
   soot: { glyphs: gl_('~'), steps: steps('@#', '&%', '()', ')(', '~(', '~)', '~-', '.'), colors: [[0.22, 0.2, 0.18, 0], [0.17, 0.16, 0.16, 0.85], [0.15, 0.15, 0.16, 0.5], [0.12, 0.12, 0.13, 0]], size: [0.8, 3.2], gravity: -1.7, drag: 0.6, wind: 1, turb: 2, lit: true },
   coin: { glyphs: gl_('$'), colors: [[4, 3.2, 0.8, 1], [3, 2.4, 0.5, 1], [2, 1.5, 0.3, 0]], size: [0.5, 0.3], gravity: -2.4, drag: 1, wind: 0, additive: true },
   heal: { glyphs: gl_('+'), colors: [[1.5, 4, 1.8, 1], [1, 3, 1.2, 0.8], [0.4, 1.5, 0.5, 0]], size: [0.4, 0.25], gravity: -2.2, drag: 1.5, wind: 0, additive: true },
+  // spent brass: it tumbles out, rings on the ground, and lies there a moment
+  brass: { glyphs: gl_("',`'"), colors: [[2.6, 1.9, 0.6, 1], [1.5, 1.05, 0.3, 1], [1.0, 0.7, 0.22, 1], [0.7, 0.5, 0.18, 0]], size: [0.2, 0.17], gravity: 11, drag: 0.5, wind: 0, lit: true, bounce: true },
+  // the thread of smoke a barrel gives off after it has spoken
+  wisp: { glyphs: gl_('~'), steps: steps("'", '~', ')', '(', '~', '.'), colors: [[0.75, 0.72, 0.68, 0], [0.6, 0.58, 0.56, 0.5], [0.45, 0.45, 0.46, 0.28], [0.36, 0.36, 0.38, 0]], size: [0.16, 0.55], gravity: -0.9, drag: 1.4, wind: 0.8, turb: 2.2, lit: true },
   spark: { glyphs: gl_('*+x'), colors: [[4, 3.6, 2.4, 1], [3, 1.6, 0.4, 0.8], [1, 0.3, 0.05, 0]], size: [0.2, 0.1], gravity: 9, drag: 0.4, wind: 0.1, additive: true, bounce: true },
 };
 

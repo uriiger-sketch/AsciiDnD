@@ -169,11 +169,18 @@ async function start() {
   const warm = num('warm', TEST ? 1.5 : 0);
   for (let t = 0; t < warm; t += 1 / 30) { engine.time += 1 / 30; step(1 / 30); }
 
-  let last = performance.now(), frames = 0, fpsT = 0, fpsN = 0, slow = 0;
+  let last = performance.now(), frames = 0, fpsT = 0, fpsN = 0, slow = 0, beat = 1 / 60;
   const maxFrames = num('frames', 0);
   function tick(now) {
-    const real = Math.min(0.1, (now - last) / 1000);
+    // A steady clock. The timer says each frame took a slightly different time even when the
+    // display is beating evenly, and moving things by that jitter is what makes motion shiver.
+    // So frames that land near the running beat are all given the beat; only a real hitch is
+    // taken at its word.
+    const raw = Math.min(0.1, (now - last) / 1000);
     last = now;
+    const even = Math.abs(raw - beat) < beat * 0.4;
+    beat += (raw - beat) * (even ? 0.08 : 0.5);
+    const real = even ? beat : raw;
     pad.poll(real); // a gamepad is read every frame, title and cards included
     if (window.__pause) { requestAnimationFrame(tick); return; } // lets tools take a still
     window.__frames = frames;

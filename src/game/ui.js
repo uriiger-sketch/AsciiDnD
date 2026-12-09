@@ -343,13 +343,23 @@ export class UI {
       way = d < 5 ? 'here' : `${WAYS[((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8]}   ${d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km'}`;
     }
     this.set('objKick', g.chapter.kick ? g.chapter.kick() : 'Chapter one: left for dead');
+    if (this.last.objText !== undefined && this.last.objText !== ob.text + '|' && !g.combat.hot) { const e = $('objText'); e.classList.remove('fresh'); void e.offsetWidth; e.classList.add('fresh'); }
     this.set('objText', ob.text);
     this.set('objWay', way);
     this.set('objGo', !ob.at || g.combat.hot || way === 'here' ? '' : g.walk && g.walk.auto ? '[ STOP ]' : '[ GO ]');
     // you
     const hp = Math.max(0, Math.ceil(p.hp));
-    this.set('hpOn', '#'.repeat(hp), p.hp <= p.max * 0.25 ? 'low' : '');
-    this.set('hpOff', '-'.repeat(Math.max(0, p.max - hp)));
+    // what was just lost stays lit a beat and then drains, a notch at a time; what was gained glows green
+    const tNow = performance.now();
+    if (this.hpWas === undefined || hp > this.hpGhost || this.auto) this.hpGhost = hp;
+    if (hp < this.hpWas) this.hpHold = tNow + 380;
+    if (hp > this.hpWas) this.hpGain = tNow + 500;
+    this.hpWas = hp;
+    if (this.hpGhost > hp && tNow > (this.hpHold || 0) && tNow - (this.hpStep || 0) > 55) { this.hpGhost--; this.hpStep = tNow; }
+    const ghost = Math.min(p.max, Math.max(hp, this.hpGhost));
+    this.set('hpOn', '#'.repeat(hp), p.hp <= p.max * 0.25 ? 'low' : tNow < (this.hpGain || 0) ? 'gain' : '');
+    this.set('hpGhost', '#'.repeat(ghost - hp));
+    this.set('hpOff', '-'.repeat(Math.max(0, p.max - ghost)));
     this.set('hpNum', ` ${hp}/${p.max}`);
     this.set('gunName', w.name);
     if (w.melee) this.set('gunAmmo', '', '');

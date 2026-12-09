@@ -101,6 +101,7 @@ uniform vec4 u_lodP;                    // instances drawn (for tail fade), size
 uniform float u_fill;                   // extra light for things that must always read (people)
 uniform vec4 u_fx;                      // rim light, hit flash, dissolve 0..1, unused
 uniform vec3 u_tone;                    // added to 1: recolours a shared template
+uniform vec3 u_drag;                    // loose cloth and hair trail what carries them: metres, per unit of slack
 #ifdef BONES
 uniform mat4 u_bones[${MAX_BONES}];
 #endif
@@ -129,6 +130,9 @@ void main(){
     float k = a_nrm.w;
     P.xz += w.xy * (k * 0.3);
     P += vec3(sin(TIME * 4.3 + rnd * 6.28 + P.y * 1.7), 0.0, cos(TIME * 3.7 + rnd * 9.1 + P.x * 1.3)) * (k * 0.035 * (0.4 + w.z + u_wind.z));
+    // (and it flutters harder the faster it is dragged)
+    float dl = length(u_drag);
+    P += u_drag * k + vec3(sin(TIME * 13.0 + rnd * 20.0), cos(TIME * 11.0 + rnd * 14.0) * 0.6, cos(TIME * 12.0 + rnd * 17.0)) * (k * dl * 0.09);
   }
   float fade = 1.0 - smoothstep(0.82, 1.0, float(gl_InstanceID) / u_lodP.x);
   if (u_fx.z > 0.0) {
@@ -517,7 +521,7 @@ export class EntityLayer {
   _draw(engine, prog, occluder) {
     const gl = this.gl, cam = engine.cam;
     prog.use();
-    const uL = prog.u('u_lodP'), uB = prog.u('u_bones[0]'), uM = prog.u('u_model'), uF = prog.u('u_fill'), uX = prog.u('u_fx'), uT = prog.u('u_tone');
+    const uL = prog.u('u_lodP'), uB = prog.u('u_bones[0]'), uM = prog.u('u_model'), uF = prog.u('u_fill'), uX = prog.u('u_fx'), uT = prog.u('u_tone'), uD = prog.u('u_drag');
     let drawn = 0;
     for (const e of this.list) {
       if (e.hidden || (occluder && e.dis > 0.3)) continue;
@@ -530,6 +534,7 @@ export class EntityLayer {
       if (uF) gl.uniform1f(uF, e.fill || 0);
       if (uX) gl.uniform4f(uX, e.rim || 0, e.hit || 0, e.dis || 0, 0);
       if (uT) { const t = e.tone; gl.uniform3f(uT, t ? t[0] : 0, t ? t[1] : 0, t ? t[2] : 0); }
+      if (uD) { const d = e.drag; gl.uniform3f(uD, d ? d[0] : 0, d ? d[1] : 0, d ? d[2] : 0); }
       gl.uniform4f(uL, lod.fadeN, lod.scale, 0, 0);
       gl.bindVertexArray(e.template.vao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lod.n);

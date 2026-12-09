@@ -3,8 +3,9 @@
 
 import { m4, clamp, lerp, TAU } from '../engine/math.js';
 import { KIND, TRAIL } from '../engine/particles.js';
-import { posePerson } from '../world/people.js';
-import { poseHorse } from '../world/actors.js';
+import { posePerson, Rig } from '../world/people.js';
+import { fallModel, fallAngle } from '../world/motion.js';
+import { poseHorse, HorseRig } from '../world/actors.js';
 import { DEEDS } from './game.js';
 
 const RED = [1, 0.25, 0.14], HOT = [1, 0.55, 0.2], PALE = [0.95, 0.9, 0.78], BLUE = [0.6, 0.8, 1];
@@ -216,7 +217,13 @@ export class Combat {
       }
     }
     if (a.k.ai === 'sapper') a.plantT = 0; // he drops what he was doing
-    a.hp -= dmg; a.hitT = 0.13; a.flinch = 1;
+    a.hp -= dmg; a.hitT = 0.16; a.flinch = 1;
+    if (info.from) {
+      // the body rocks the way the blow was going; if this one kills, that is the way it falls
+      const hx = a.x - info.from[0], hz = a.z - info.from[1], hl = Math.hypot(hx, hz) || 1;
+      a.fall = [hx / hl, hz / hl];
+      if (a.rig) a.rig.kick(hx, hz, info.how === 'blast' ? 1.5 : 0.6 + Math.min(0.7, dmg * 0.13));
+    }
     g.float(a.x, a.y + (a.k.h || 1.8) + 0.3, a.z, '-' + dmg, a.team === 1 ? [1, 0.85, 0.35] : RED);
     for (let i = 0; i < 5; i++) g.particles.emit(a.k.ai === 'beast' || a.team !== 1 ? KIND.blood : KIND.blood, a.x, a.y + (a.k.h || 1.7) * 0.6, a.z, (Math.random() - 0.5) * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 4, 0.5 + Math.random() * 0.4, 1);
     if (a.team === 1 && !a.alert) this.alert(a, [g.p.x, g.p.z]);
@@ -276,6 +283,9 @@ export class Combat {
       if (a.dead) { this.dying(a, dt); if (a.tr) this.streak(a); continue; }
       if (a.k.prop) { if (a.hitT > 0) a.hitT -= dt; this.place(a); a.ent.hit = a.hitT > 0 ? 1 : 0; continue; }
       if (a.hitT > 0) a.hitT -= dt;
+      // (what was just taken off him shows pale for a beat, then drains away)
+      if (a.hpShow === undefined || a.hpShow < a.hp) a.hpShow = a.hp;
+      else if (a.hpShow > a.hp && a.hitT <= 0) a.hpShow = Math.max(a.hp, a.hpShow - dt * a.max * 1.6);
       if (a.bang > 0) a.bang -= dt;
       a.flinch = Math.max(0, (a.flinch || 0) - dt * 5);
       a.recoil = Math.max(0, (a.recoil || 0) - dt * 6);
@@ -361,15 +371,21 @@ export class Combat {
   dying(a, dt) {
     a.deadT += dt;
     a.ent.hit = Math.max(0, 0.6 - a.deadT * 3);
-    const fall = Math.min(1, a.deadT / 0.38);
-    if (a.k.mounted || a.k.ai === 'beast') this.place(a, fall * 0.5);
-    else {
-      const m = a.ent.model, s = a.k.scale || 1;
-      m4.rotation(m, 0, 1, 0, a.yaw);
-      m4.rotation(_r, 0, 0, 1, -fall * fall * 1.5);
-      m4.mul(m, m, _r);
+    if (a.k.mounted || a.k.ai === 'beast') {
+      // over onto its side, away from what hit it, with its legs folding under
+      const f = a.fall, side = f ? Math.sign(f[0] * Math.sin(a.yaw) + f[1] * Math.cos(a.yaw)) || 1 : 1;
+      if (a.rig) { poseHorse(a.ent.bones, { yaw: a.yaw, time: this.g.engine.time, pace: a.k.speed, dead: a.deadT + 0.001 }, a.rig, dt); a.ent.drag = a.rig.drag.out; }
+      this.place(a, (fallAngle(a.deadT, 0.36) / 1.5) * 1.02 * side);
+      a.ent.model[13] += 0.05;
+    } else {
+      // down the way the shot was going (or on his back, if nothing says), limbs gone slack
+      const m = a.ent.model, s = a.k.scale || 1, f = a.fall;
+      if (a.rig) posePerson(a.ent.bones, { yaw: a.yaw, time: this.g.engine.time, seed: a.seed, dead: a.deadT + 0.001 }, a.rig, dt);
+      fallModel(m, a.yaw, a.deadT, f ? f[0] : -Math.cos(a.yaw), f ? f[1] : Math.sin(a.yaw), 0.4);
       for (let i = 0; i < 11; i++) if (i !== 3 && i !== 7) m[i] *= s;
-      m[12] = a.x; m[13] = a.y + 0.05; m[14] = a.z;
+      // (carried a step by the blow, and settling into the ground it lies on)
+      const sl = f ? 0.55 * (1 - Math.exp(-a.deadT * 5)) : 0;
+      m[12] = a.x + (f ? f[0] * sl : 0); m[13] = a.y + 0.05; m[14] = a.z + (f ? f[1] * sl : 0);
     }
     a.ent.dis = clamp((a.deadT - 0.45) / 1.25, 0, 1);
     if (a.deadT > 1.75) { a.gone = 1; if (!a.keep) this.release(a.ent); else a.ent.hidden = true; }
@@ -388,16 +404,27 @@ export class Combat {
     if (a.yawWant !== undefined) a.yaw += angDiff(a.yawWant, a.yaw) * Math.min(1, dt * (a.k.mounted ? 3.2 : 11));
     const sp = Math.hypot(a.vx, a.vz);
     if (a.k.mounted || a.k.ai === 'beast') {
-      a.phase = (a.phase + dt * (0.9 + sp * (a.k.mounted ? 0.125 : 0.2))) % 1;
-      poseHorse(a.ent.bones, a.phase, clamp(sp / (a.k.speed * 0.75), 0, 1), time + a.seed);
+      // a coyote gathers itself before it springs, and goes through the air stretched out
+      const beast = !a.k.mounted, rig = a.rig || (a.rig = new HorseRig(a.seed, { drag: beast ? 0.1 : 0.05 }));
+      const t = a.alert && a.k.mounted ? this.targetOf(a) : null;
+      poseHorse(a.ent.bones, { vx: a.vx, vz: a.vz, yaw: a.yaw, time, pace: a.k.speed * (beast ? 0.95 : 1.05), quick: beast ? 1.3 : 1,
+        leap: beast && a.state === 'lunge', crouch: beast && a.state === 'wind', look: t ? angDiff(Math.atan2(-(t.z - a.z), t.x - a.x), a.yaw) : undefined }, rig, dt);
+      a.phase = rig.phase;
+      a.ent.drag = rig.drag.out;
       this.place(a);
-      if (a.state === 'wind') a.ent.model[13] -= 0.12;
     } else {
-      a.phase = (a.phase + dt * (1.1 + sp * 0.13)) % 1;
-      posePerson(a.ent.bones, { phase: a.phase, gait: a.gait, time, seed: a.seed, gesture: a.gesture, act: a.act, recoil: a.recoil, flinch: a.flinch });
+      const rig = a.rig || (a.rig = new Rig(a.seed));
+      // once he knows you are there, his head is on whoever he means to hurt
+      const t = a.alert ? this.targetOf(a) : null;
+      const look = t ? angDiff(Math.atan2(-(t.z - a.z), t.x - a.x), a.yaw) : undefined;
+      posePerson(a.ent.bones, { vx: a.vx, vz: a.vz, yaw: a.yaw, time, seed: a.seed, gesture: a.gesture, act: a.act, recoil: a.recoil, flinch: a.flinch, look,
+        crouch: a.k.ai === 'sapper' && a.plantT > 0 ? 1 : 0, stiff: a.k.plate ? 1 : 0 }, rig, dt);
+      a.phase = rig.phase;
+      a.ent.drag = rig.drag.out;
+      if (rig.step) { g.footfall(a, a.yaw, rig.step, sp); rig.step = 0; }
       this.place(a);
     }
-    a.ent.hit = a.hitT > 0 ? 1 : 0;
+    a.ent.hit = clamp(a.hitT / 0.16, 0, 1); // the flash fades out
   }
 
   // Speed drawn behind them: a coyote's spring, a rider's charge.
@@ -901,20 +928,26 @@ export class Combat {
       text.line(name, p.x, top, p.z, clamp(d * 0.015, 0.2, 0.5), [0.62, 0.56, 0.44], { pull: 1 });
     }
     const tg = g.target;
+    if (!tg) this.markOf = null;
     for (const a of this.actors) {
       if (a.dead || a.k.prop) continue;
       const top = a.y + (a.k.h || 1.85) * (a.k.scale && !a.k.h ? a.k.scale : 1) + 0.35, d = far(a.x, top, a.z), sz = clamp(d * 0.02, 0.24, 0.8);
       if (a.bang > 0) text.glyph('!', a.x, top + sz * 1.6, a.z, sz * 2.2, RED, { emis: 1.5 });
       if (a.team === 1 && (a.hp < a.max || a === tg) && !a.k.boss && d < 70) {
-        const n = Math.min(8, a.max), f = Math.ceil((a.hp / a.max) * n);
+        const n = Math.min(8, a.max), f = Math.ceil((a.hp / a.max) * n), gh = Math.max(f, Math.min(n, Math.ceil(((a.hpShow ?? a.hp) / a.max) * n)));
         text.line('#'.repeat(f) + ' '.repeat(n - f), a.x, top, a.z, sz, [1, 0.35, 0.25], { emis: 0.3 });
-        text.line(' '.repeat(f) + '-'.repeat(n - f), a.x, top, a.z, sz, [0.4, 0.3, 0.26], {});
+        if (gh > f) text.line(' '.repeat(f) + '#'.repeat(gh - f) + ' '.repeat(n - gh), a.x, top, a.z, sz, PALE, { emis: 1.2 });
+        text.line(' '.repeat(gh) + '-'.repeat(n - gh), a.x, top, a.z, sz, [0.4, 0.3, 0.26], {});
       }
       if (a.team === 0 && d < 40) text.line(a.name || 'deputy', a.x, top, a.z, sz, BLUE, {});
       if (a === tg) {
-        const tall = a.k.h || 1.8 * (a.k.scale || 1), w = a.k.mounted ? 1.7 : a.k.ai === 'beast' ? 1.0 : 0.8 * (a.k.scale || 1), cy = a.y + tall * 0.5, bs = clamp(d * 0.04, tall * 0.7, tall * 1.5);
-        text.glyph('[', a.x - cam.right[0] * w, cy, a.z - cam.right[2] * w, bs, PALE, { emis: 0.28 });
-        text.glyph(']', a.x + cam.right[0] * w, cy, a.z + cam.right[2] * w, bs, PALE, { emis: 0.28 });
+        // the mark closes in on whoever you choose, and opens a little each time you hit him
+        if (this.markOf !== a) { this.markOf = a; this.markAt = time; }
+        const open = 1 + 1.1 * Math.exp(-(time - this.markAt) * 13) + 0.35 * clamp(a.hitT / 0.16, 0, 1);
+        const tall = a.k.h || 1.8 * (a.k.scale || 1), w = (a.k.mounted ? 1.7 : a.k.ai === 'beast' ? 1.0 : 0.8 * (a.k.scale || 1)) * open, cy = a.y + tall * 0.5, bs = clamp(d * 0.04, tall * 0.7, tall * 1.5);
+        const em = 0.28 + 1.4 * Math.exp(-(time - this.markAt) * 9);
+        text.glyph('[', a.x - cam.right[0] * w, cy, a.z - cam.right[2] * w, bs, PALE, { emis: em });
+        text.glyph(']', a.x + cam.right[0] * w, cy, a.z + cam.right[2] * w, bs, PALE, { emis: em });
       }
     }
   }
