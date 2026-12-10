@@ -58,4 +58,14 @@ export const LOOKS = {
   dyn: { hat: 'bowler', hatCol: 0x2e2824, shirt: 0xc0642c, pants: 0x4a3c30, apron: 0x2e2420, beard: 0x2a2019 },
   // Silas Crowe: a long black duster drawn in its own folds, silver conchos round his belt and hat
   crowe: { hat: 'wide', hatCol: 0x100e12, duster: 0x34303a, shirt: 0x6a1812, pants: 0x1c1a22, bandana: 0x6a1812, gun: 1, gun2: 1, hair: 0x100e12, conchos: 1 },
+  // chapter two. The company's regulators dress alike: bowlers, and coats the green of a ledger.
+  cgun: { hat: 'bowler', hatCol: 0x1e1c1a, coat: 0x34463e, shirt: 0xb8b09a, pants: 0x2a2826, bandana: 0x14120f, gun: 1, bandolier: 1 },
+  crifle: { hat: 'bowler', hatCol: 0x1e1c1a, coat: 0x34463e, shirt: 0xb8b09a, pants: 0x2a2826, rifle: 1, beard: 0x4a3c30, bandolier: 2 },
+  scatter: { hat: 'bowler', hatCol: 0x1e1c1a, coat: 0x4a3a2a, shirt: 0xb8b09a, pants: 0x2a2826, bandana: 0x34463e, rifle: 1, beard: 0x2a2019 },
+  crank: { hat: 'bowler', hatCol: 0x1e1c1a, shirt: 0xb8b09a, pants: 0x2a2826, apron: 0x34463e, beard: 0x6a5a48 },
+  // the track gangs: no coat, no hat, a leather apron, iron on one arm and a maul in the other hand
+  driver: { shirt: 0x7c8690, pants: 0x2c2826, apron: 0x2a221c, hair: 0x18120e, beard: 0x18120e, skin: 0xa0704c, sledge: 1, plate: 1 },
+  sapper: { hat: 'bowler', hatCol: 0x3a2e24, shirt: 0xc89a34, pants: 0x4a3c30, apron: 0x2e2420, bandana: 0x34463e },
+  // Foreman Gannet: a red beard, a black coat, a hard hat he has never needed
+  gannet: { hat: 'bowler', hatCol: 0x100e10, coat: 0x1a2024, shirt: 0xd8d0c0, pants: 0x18181c, hair: 0x9a3418, beard: 0x9a3418, skin: 0xc08a68, sledge: 1, plate: 1 },
 };

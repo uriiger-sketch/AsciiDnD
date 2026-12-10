@@ -11,6 +11,8 @@ import { Tour, SHOTS } from './tour.js';
 import { Game, hasSave } from './game/game.js';
 import { Signs } from './game/signs.js';
 import { chapter1 } from './game/chapter1.js';
+import { chapter2 } from './game/chapter2.js';
+import { Pad } from './game/pad.js';
 import { makeSfx } from './game/sfx.js';
 
 const params = new URLSearchParams(location.search);
@@ -54,8 +56,10 @@ async function start() {
   let mode = 'title';
   const tour = new Tour({ engine, land, entities, particles, onLeave: () => toTitle() });
   const game = new Game({ engine, land, world, entities, particles, weather, text, sfx, signs, strike: () => tour.strike() });
-  const chapter = chapter1(game);
+  const chapter = chapter2(game, chapter1(game)); // one story: the second chapter carries on where the first stops
+  const pad = new Pad(game);
   window.__game = game;
+  window.__pad = pad;
   console.log(`cast ${(performance.now() - tBoot).toFixed(0)} ms`);
 
   // ---- moving between the title, the game and the tour ----
@@ -77,6 +81,7 @@ async function start() {
       $('tContinue').hidden = !hasSave();
       $('tBegin').dataset.armed = ''; $('tBegin').textContent = 'BEGIN';
       $('title').hidden = false;
+      game.ui.navHome($('title'), (b) => b.id === 'tContinue');
     });
   }
   async function toGame(fresh) {
@@ -94,8 +99,10 @@ async function start() {
       await game.ui.card({ kick: 'Chapter one', title: 'LEFT FOR DEAD', lines: 'First light, and a railroad you do not remember.\nNo horse. No gun. No hat.\nA mouth full of sand, and somebody ringing in your ears.', buttons: ['GET UP'] });
       game.ui.show(true);
       game.paused = false;
-      game.toast(coarse ? 'Left thumb moves and steers. Or tap the ground to walk there.' : 'WASD or arrows to move and steer. E to talk.');
-      setTimeout(() => game.active && game.toast('Tap <b>[ GO ]</b> on the objective to be taken to it.'), 5200);
+      // the first words are for whichever hands are on it
+      const dev = game.ui.dev;
+      game.toast(dev === 'touch' ? 'Left thumb moves and steers. Or tap the ground to walk there.' : dev === 'pad' ? 'Left stick moves and steers. <b>B</b> to talk.' : '<b>WASD</b> or the arrows move and steer. <b>E</b> to talk.');
+      setTimeout(() => game.active && game.toast(game.ui.dev === 'touch' ? 'Tap <b>[ GO ]</b> on the objective to be taken to it.' : game.ui.dev === 'pad' ? '<b>SELECT</b> takes you to the objective.' : '<b>T</b> takes you to the objective. Or click it.'), 5200);
     }
   }
   function toTour() {
@@ -126,6 +133,7 @@ async function start() {
     tour.start(false, 0);
     $('tContinue').hidden = !hasSave();
     $('title').hidden = false;
+    game.ui.navHome($('title'), (b) => b.id === 'tContinue');
   }
   const cam = engine.cam, atmo = engine.atmo;
   if (params.has('time')) atmo.hour = num('time', atmo.hour);
@@ -161,13 +169,21 @@ async function start() {
   const warm = num('warm', TEST ? 1.5 : 0);
   for (let t = 0; t < warm; t += 1 / 30) { engine.time += 1 / 30; step(1 / 30); }
 
-  let last = performance.now(), frames = 0, fpsT = 0, fpsN = 0, slow = 0;
+  let last = performance.now(), frames = 0, fpsT = 0, fpsN = 0, slow = 0, beat = 1 / 60;
   const maxFrames = num('frames', 0);
   function tick(now) {
-    if (window.__pause) { last = now; requestAnimationFrame(tick); return; } // lets tools take a still
-    window.__frames = frames;
-    const real = Math.min(0.1, (now - last) / 1000);
+    // A steady clock. The timer says each frame took a slightly different time even when the
+    // display is beating evenly, and moving things by that jitter is what makes motion shiver.
+    // So frames that land near the running beat are all given the beat; only a real hitch is
+    // taken at its word.
+    const raw = Math.min(0.1, (now - last) / 1000);
     last = now;
+    const even = Math.abs(raw - beat) < beat * 0.4;
+    beat += (raw - beat) * (even ? 0.08 : 0.5);
+    const real = even ? beat : raw;
+    pad.poll(real); // a gamepad is read every frame, title and cards included
+    if (window.__pause) { requestAnimationFrame(tick); return; } // lets tools take a still
+    window.__frames = frames;
     if (mode === 'game') game.real(TEST ? 1 / 30 : real);
     const dt = (TEST ? 1 / 30 : real) * scale();
     step(dt);

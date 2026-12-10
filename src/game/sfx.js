@@ -35,6 +35,7 @@ export function makeSfx() {
     boom: (v) => { noise(0.9, 0.8 * v, 1800, 60); tone('sine', 95, 26, 0.8, 0.6 * v); noise(1.6, 0.16 * v, 500, 80, 'lowpass', 0.5, 0.25); },
     thunder: (v) => { noise(2.6, 0.5 * v, 700, 50, 'lowpass', 0.4); noise(1.2, 0.2 * v, 2400, 200, 'lowpass', 0.4, 0.1); },
     click: (v) => noise(0.03, 0.3 * v, 3500, 2500, 'highpass'),
+    clang: (v) => { tone('square', 2100, 1500, 0.05, 0.08 * v); tone('sine', 3100, 2700, 0.22, 0.07 * v); noise(0.04, 0.22 * v, 6000, 3200, 'highpass'); },
     cock: (v) => { noise(0.03, 0.25 * v, 2600, 1800, 'bandpass', 3); noise(0.04, 0.3 * v, 1500, 1000, 'bandpass', 3, 0.08); },
     load: (v) => { for (let i = 0; i < 4; i++) noise(0.03, 0.18 * v, 2200, 1600, 'bandpass', 4, i * 0.16); },
     swish: (v) => noise(0.16, 0.22 * v, 700, 3600, 'bandpass', 1.6),

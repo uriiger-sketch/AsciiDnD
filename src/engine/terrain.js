@@ -302,7 +302,7 @@ void main(){
   alb *= mix(1.0, 0.55, WET * (1.0 - float(wet)));
 
   float sh;
-  vec3 irr = irradiance(p + n * 0.1, n, 0.15, sh);
+  vec3 irr = irradiance(p + n * 0.1, n, 0.15, sh) * contact(p.xz);
   vec3 lit = (alb * irr * lmod + extra * sh) * EXPOSURE;
   vec3 ink; float lev = inkLevel(lit, ink) * levK;
   if (!wet) ink *= 0.8;
@@ -424,7 +424,7 @@ void main(){
 
   vec3 nB = normalize(nT + vec3(lean.x, 0.5, lean.y) * 0.45);
   float sh;
-  vec3 irr = irradiance(p + vec3(0.0, 0.15, 0.0), nB, 0.55, sh);
+  vec3 irr = irradiance(p + vec3(0.0, 0.15, 0.0), nB, 0.55, sh) * mix(contact(p.xz), 1.0, 0.35);
   irr += u_sunColor.rgb * (u_sunDir.w * sh * 0.6 * pow(max(dot(-v, u_sunDir.xyz), 0.0), 3.0));
   vec3 lit = alb * (irr * (0.62 + 0.3 * wv.z) + glow) * EXPOSURE;
   lit *= mix(1.0, 0.7, WET);
@@ -576,7 +576,7 @@ void main(){
   // open ground carries little ink, so its paper is let show a little more
   float rockK = clamp(mask.g + smoothstep(0.2, 0.42, slope), 0.0, 1.0);
   float open = depth > 0.0 ? 0.0 : mix(0.4 * (1.0 - 0.5 * mask.r), 0.2, rockK);
-  vec3 lit = (alb * v_irr + extra) * EXPOSURE * (1.0 + open);
+  vec3 lit = (alb * v_irr + extra) * EXPOSURE * (1.0 + open) * contact(xz);
   o = vec4(mix(lit, v_fog.rgb, v_fog.a) * UNDER, 1.0);
 }`;
 

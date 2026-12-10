@@ -4,16 +4,20 @@
 import { Template } from '../engine/batch.js';
 import { KIND, TRAIL } from '../engine/particles.js';
 import { m4, clamp, lerp, TAU } from '../engine/math.js';
-import { person, posePerson } from '../world/people.js';
-import { horseAndRider, poseHorse } from '../world/actors.js';
+import { person, posePerson, Rig } from '../world/people.js';
+import { fallModel } from '../world/motion.js';
+import { horseAndRider, poseHorse, HorseRig } from '../world/actors.js';
 import { coyote, LOOKS } from '../world/creatures.js';
-import { barrel } from '../world/props.js';
+import { barrel, gatling } from '../world/props.js';
 import { Combat, ENEMY, TUNE } from './combat.js';
 import { UI } from './ui.js';
 import { Inspector } from './inspect.js';
 
 const SAVE_KEY = 'sundown.leftfordead.v1';
 const DIFF_KEY = 'sundown.difficulty';
+const RIDE_FROM = 70; // a trip longer than this, and [ GO ] whistles for Dot
+const NOBODY = {};
+const FOV0 = (38 * Math.PI) / 180; // the camera's field of view, at rest
 const EMBER = [1.0, 0.55, 0.18], CREAM = [0.94, 0.88, 0.74], GOLD = [1, 0.85, 0.3], GREEN = [0.6, 1, 0.6], RED = [1, 0.3, 0.2];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const angDiff = (a, b) => { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
@@ -60,6 +64,7 @@ export class Game {
     this.cam = { yaw: Math.PI / 2, pitch: 0.26, dist: 12 };
     this.in = { mx: 0, my: 0, fire: false };
     this.timeScale = 1; this.slowT = 0; this.shakeN = 0;
+    this.calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; // asked for less motion: no hold on a kill, no widening view
     this.p = { x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, phase: 0, gait: 0 };
     this.ent = this.entities.add({ template: T.you0, fill: 0.36, rim: 1.4, minPx: 8, hidden: true });
     this.rideEnt = this.entities.add({ template: T.ride, fill: 0.3, rim: 1.2, minPx: 8, hidden: true });
@@ -67,9 +72,26 @@ export class Game {
     this.disturber = { x: 0, z: 0, radius: 1.6, strength: 1.1 };
     this.engine.disturbers.push(this.disturber);
     // the grass parts for whoever is nearest you, too
-    this.wakes = Array.from({ length: 5 }, () => ({ x: 1e6, z: 1e6, radius: 1.4, strength: 1 }));
+    this.wakes = Array.from({ length: 9 }, () => ({ x: 1e6, z: 1e6, radius: 1.4, strength: 1 }));
     this.engine.disturbers.push(...this.wakes);
     this.birds = Array.from({ length: 11 }, (_, i) => ({ a: i * 0.7, r: 26 + (i % 4) * 9, h: 24 + (i % 5) * 6, s: 0.25 + (i % 3) * 0.06, f: i < 6 ? 0 : 1 }));
+  }
+
+  // Figures for the later chapters are cast when first wanted, so the first boot stays quick.
+  bake(k) {
+    const T = this.T, gl = this.engine.gl;
+    if (T[k]) return T[k];
+    if (k === 'gatling') return (T[k] = new Template(gl, gatling(), 36));
+    if (!LOOKS[k]) throw new Error('no such figure: ' + k);
+    return (T[k] = new Template(gl, person({ ...LOOKS[k], seed: 5 + k.length }), 60 + Object.keys(T).length));
+  }
+  cast(keys) { for (const k of keys) this.bake(k); }
+  // said once: the first time something new happens to you
+  hint(key, html) {
+    const f = this.S.flags;
+    if (f['h_' + key]) return;
+    f['h_' + key] = 1;
+    this.toast(html);
   }
 
   // ------------------------------------------------------------------ people and places you can use
@@ -102,7 +124,7 @@ export class Game {
     const p = this.p;
     Object.assign(p, { hp: S.hp, max: S.max, dead: false, mounted: false, rollT: 0, rollCd: 0, inv: 0, fireCd: 0, reloadT: 0, healT: 0, slashT: 0, recoil: 0, flinch: 0, vx: 0, vz: 0 });
     this.combat.clear();
-    this.fight = {}; this.lock = null; this.target = null; this.boss = null;
+    this.fight = {}; this.lock = null; this.lockT = 0; this.target = null; this.boss = null; this.hurtBy = null;
     this.in.mx = 0; this.in.my = 0; this.in.fire = false; this.fireBuf = 0; this.rollBuf = 0; this.fireOnce = false; this.walk = null;
     this.floaters = []; this.barks = [];
     this.chapter.enter(isNew);
@@ -120,6 +142,7 @@ export class Game {
   }
   stop() {
     this.active = false;
+    this.engine.cam.fov = FOV0; this.fovK = 0;
     this.ui.show(false);
     this.combat.clear();
     this.ent.hidden = true; this.rideEnt.hidden = true; this.dot.ent.hidden = true;
@@ -215,6 +238,8 @@ export class Game {
   }
   shake(n) { this.shakeN = Math.min(1.6, Math.max(this.shakeN, n)); }
   slowmo(sec, scale = 0.28) { this.slowT = sec; this.slowScale = scale; }
+  // A blow that tells: the world holds still for a few frames, then goes on.
+  hitStop(sec = 0.055) { if (this.slowT <= 0 && !this.calm) this.stopT = Math.max(this.stopT || 0, sec); }
 
   // ------------------------------------------------------------------ your body
   give(k, n = 1) {
@@ -252,8 +277,16 @@ export class Game {
     if (p.inv > 0 && !noDodge) return false;
     if (p.inv > 0 && p.hurtT > 0) return false;
     if (src || cause) dmg = Math.max(1, Math.round(dmg * TUNE[this.difficulty].dmg));
-    if (S.armor) dmg = Math.max(1, dmg - 1);
+    if (S.armor) dmg = Math.max(1, dmg - S.armor); // a hide vest takes 1 off every wound, a plated one 2
     p.hp -= dmg; p.flinch = 1; p.hurtT = 0.45; p.inv = Math.max(p.inv, 0.4); p.healT = 0;
+    this.hurtBy = src && src.x !== undefined ? { x: src.x, z: src.z, t: performance.now() } : null; // the screen's edge shows where from
+    {
+      // the blow rocks you the way it was going, and if it is the last one, that is the way you fall
+      const hx = src && src.x !== undefined ? p.x - src.x : -Math.cos(p.yaw), hz = src && src.x !== undefined ? p.z - src.z : Math.sin(p.yaw), hl = Math.hypot(hx, hz) || 1;
+      p.fall = [hx / hl, hz / hl];
+      if (this.rig && !p.mounted) this.rig.kick(hx, hz, 0.7 + Math.min(0.6, dmg * 0.12));
+    }
+    this.ui.rumble(0.35 + dmg * 0.1, 140 + dmg * 30);
     this.engine.post.hurt = 1;
     this.shake(0.5 + dmg * 0.08);
     this.sfx('hurt');
@@ -289,12 +322,22 @@ export class Game {
     }
     if (a.k.boss) this.slowmo(2.4, 0.16);
     else if (this.combat.alive() === 0) this.slowmo(0.9, 0.3);
+    else if (!this.auto && info.by === 'p') this.hitStop(info.how === 'knife' ? 0.08 : 0.05); // (the test gunfighter keeps its own clock)
     for (const dd of DEEDS) {
       if (!S.perks[dd.id] && (d[dd.count] || 0) >= dd.need) { S.perks[dd.id] = 1; this.toast(`A name for you: <b>${dd.name}</b>. ${dd.gives}`); this.sfx('deed'); }
     }
     this.chapter.onKill && this.chapter.onKill(a);
   }
   bossPhase(a) { this.chapter.bossPhase && this.chapter.bossPhase(a); }
+  // you walked onto a set charge: the fuse comes out, and the stick is yours
+  pullFuse(c) {
+    const p = this.p;
+    this.S.items.dynamite = (this.S.items.dynamite || 0) + 1;
+    this.fight.pulled = (this.fight.pulled || 0) + 1;
+    this.float(p.x, p.y + 2.5, p.z, 'fuse pulled  +1 stick', GREEN);
+    this.sfx('pick');
+    this.ui.rumble(0.3, 80);
+  }
 
   roll() {
     const p = this.p;
@@ -319,12 +362,22 @@ export class Game {
     p.reloadT = w.reload * (S.perks.quick ? 0.67 : 1);
     p.reloadAll = p.reloadT;
     this.sfx('load');
+    // the empties come out first: one for every round you fired
+    this.brass(Math.min(6, w.mag - (S.loaded[S.weapon] || 0)), 0.25);
     if (this.combat.hot) S.deeds.reloads = (S.deeds.reloads || 0) + 1;
   }
-  swap() {
+  // spent brass, from the hand: n of them, thrown out to the side (k: how hard)
+  brass(n, k) {
+    const p = this.p, c = Math.cos(p.yaw), s = Math.sin(p.yaw), y = p.y + (p.mounted ? 2.2 : 1.25);
+    for (let i = 0; i < n; i++) {
+      const out = (0.6 + Math.random() * 1.4) * (0.4 + k), back = (Math.random() - 0.6) * 1.2;
+      this.particles.emit(KIND.brass, p.x + c * 0.45 - s * 0.2, y, p.z - s * 0.45 - c * 0.2, -s * out + c * back, 0.6 + Math.random() * 1.6 + k * 1.6, -c * out - s * back, 1.3 + Math.random() * 0.8, 0.9);
+    }
+  }
+  swap(dir = 1) {
     const S = this.S, all = [S.knife ? 'knife' : 'fists', ...S.guns];
     if (this.p.dead || this.busy) return;
-    S.weapon = all[(all.indexOf(S.weapon) + 1) % all.length];
+    S.weapon = all[(all.indexOf(S.weapon) + dir + all.length) % all.length];
     this.p.reloadT = 0;
     this.sfx('cock');
   }
@@ -380,6 +433,31 @@ export class Game {
     return null;
   }
   act() { const c = this.context(); if (c) c.run(); }
+  // who you could be shooting at right now: in range, in sight, alerted or near
+  marks() {
+    const p = this.p, C = this.combat, w = GUNS[this.S.weapon], range = w.melee ? 30 : w.range;
+    return C.foes().filter((a) => {
+      const d = Math.hypot(a.x - p.x, a.z - p.z);
+      return d <= range && (a.alert || d <= 45) && C.open(p.x, p.y + 1.45, p.z, a.x, a.y + 1.1, a.z);
+    });
+  }
+  // Mark the next one round (dir 1: to the right of the one you have, -1: to the left). A choice
+  // you make yourself is kept for a few seconds whatever else comes closer.
+  nextTarget(dir = 1) {
+    const p = this.p, cam = this.engine.cam;
+    if (p.dead || this.busy) return false;
+    const list = this.marks().map((a) => ({ a, ang: Math.atan2((a.x - p.x) * cam.right[0] + (a.z - p.z) * cam.right[2], (a.x - p.x) * cam.fwd[0] + (a.z - p.z) * cam.fwd[2]) })).sort((x, y) => x.ang - y.ang);
+    if (!list.length) return false;
+    let i = list.findIndex((o) => o.a === this.target);
+    if (i < 0) { i = 0; for (let k = 1; k < list.length; k++) if (Math.abs(list[k].ang) < Math.abs(list[i].ang)) i = k; }
+    else i = (i + dir + list.length) % list.length;
+    this.markFoe(list[i].a);
+    this.sfx('click');
+    return true;
+  }
+  markFoe(a) { this.lock = a.id; this.lockT = 4; this.target = a; this.aimPt = null; this.pickT = 0.12; }
+  // bring the view round behind you
+  lookAhead() { this.cam.yaw = this.p.yaw - Math.PI / 2; this.lastLook = 0; }
 
   moveDir() {
     const cy = this.engine.cam.yaw, fx = -Math.sin(cy), fz = -Math.cos(cy), i = this.in;
@@ -397,7 +475,7 @@ export class Game {
       const d = Math.hypot(s[0] - u, (s[1] - v) * asp);
       if (d < bd) { bd = d; best = a; }
     }
-    if (best) { this.lock = best.id; this.target = best; this.aimPt = null; if (fire) this.fireOnce = true; return; }
+    if (best) { this.markFoe(best); if (fire) this.fireOnce = true; return; }
     if (walk && !this.combat.hot) {
       let near = null, nd = 0.075;
       for (const t of this.things) {
@@ -476,16 +554,21 @@ export class Game {
     for (let v = last; v > 0; v = prev[v]) out.unshift(N[v]);
     return out;
   }
-  // o: { thing, stop (metres short of the end), auto (gives up when a fight starts) }
+  // o: { thing, stop (metres short of the end), auto (gives up when a fight starts),
+  //      ride (a long way: whistle for Dot, and get up when she comes alongside) }
   goTo(x, z, o = {}) {
     const p = this.p;
     if (p.dead || this.busy) return;
-    this.walk = { pts: this.route(p.x, p.z, x, z), i: 0, thing: o.thing || null, stop: o.stop ?? 0.5, auto: !!o.auto, t: 0, lx: p.x, lz: p.z };
+    this.walk = { pts: this.route(p.x, p.z, x, z), i: 0, thing: o.thing || null, stop: o.stop ?? 0.5, auto: !!o.auto, ride: false, t: 0, lx: p.x, lz: p.z };
+    if (o.ride && this.S.horse && !p.mounted && !this.combat.hot && Math.hypot(x - p.x, z - p.z) > RIDE_FROM && !(this.chapter.hideDot && this.chapter.hideDot())) {
+      this.walk.ride = true;
+      if (Math.hypot(this.dot.x - p.x, this.dot.z - p.z) > 3.4 && !this.dot.call) { this.dot.call = true; this.sfx('whistle'); this.bark(p, 'fweet!', CREAM, 0.6, 1.2); }
+    }
   }
   goThing(t) {
     const p = this.p, d = Math.hypot(p.x - t.x, p.z - t.z) || 1, k = Math.min(1.7, t.r * 0.55);
     const [x, z] = this.collide(t.x + ((p.x - t.x) / d) * k, t.z + ((p.z - t.z) / d) * k, 0.56);
-    this.goTo(x, z, { thing: t, stop: 0.45, auto: true });
+    this.goTo(x, z, { thing: t, stop: 0.45, auto: true, ride: true });
   }
   // walk (or ride) to wherever the objective points; stops well short of a fight
   goObjective() {
@@ -494,20 +577,28 @@ export class Game {
     if (!ob.at || this.busy || p.dead || this.combat.hot) return false;
     const thing = this.things.find((t) => !t.fighting && !(t.show && !t.show(this)) && Math.hypot(t.x - ob.at[0], t.z - ob.at[1]) < 1.5);
     if (thing) this.goThing(thing);
-    else this.goTo(ob.at[0], ob.at[1], { stop: this.combat.alive('f') > 0 ? 38 : 2, auto: true });
+    else this.goTo(ob.at[0], ob.at[1], { stop: this.combat.alive('f') > 0 ? 38 : 2, auto: true, ride: true });
     return true;
   }
   // the next step of the walk, as a direction; ends it on arrival, or when something will not let you through
   follow(dt) {
     const w = this.walk, p = this.p, end = w.pts[w.pts.length - 1];
-    if (Math.hypot(end[0] - p.x, end[1] - p.z) < w.stop) return this.arrive(false);
+    const left = Math.hypot(end[0] - p.x, end[1] - p.z), ridden = p.mounted;
+    if (left < Math.max(w.stop, ridden ? 2.6 : 0)) return this.arrive(false);
     if (w.auto && this.combat.hot) return this.arrive(true);
+    // Dot has come alongside: get up, and ride the rest
+    if (w.ride && !ridden) {
+      if (left < 30) { w.ride = false; this.dot.call = false; }
+      else if (Math.hypot(this.dot.x - p.x, this.dot.z - p.z) < 3.4) { this.mount(); w.t = -0.6; w.lx = p.x; w.lz = p.z; }
+    }
     let [tx, tz] = w.pts[w.i];
-    while (w.i < w.pts.length - 1 && Math.hypot(tx - p.x, tz - p.z) < 1.0) [tx, tz] = w.pts[++w.i];
+    while (w.i < w.pts.length - 1 && Math.hypot(tx - p.x, tz - p.z) < (ridden ? 4.5 : 1.0)) [tx, tz] = w.pts[++w.i];
     w.t += dt;
     if (w.t > 0.7) { if (Math.hypot(p.x - w.lx, p.z - w.lz) < 0.45 && p.healT <= 0) return this.arrive(true); w.t = 0; w.lx = p.x; w.lz = p.z; }
     const d = Math.hypot(tx - p.x, tz - p.z) || 1;
-    return [(tx - p.x) / d, (tz - p.z) / d];
+    // in the saddle: ease up for a turn, and rein in before the end, so she does not circle it
+    const k = ridden ? clamp(Math.min((left - w.stop + 3) / 16, 1.15 - Math.abs(angDiff(Math.atan2(-(tz - p.z), tx - p.x), p.yaw)) * 0.7), 0.16, 1) : 1;
+    return [((tx - p.x) / d) * k, ((tz - p.z) / d) * k];
   }
   arrive(gaveUp) {
     const w = this.walk;
@@ -550,7 +641,7 @@ export class Game {
         hitAny = true;
         let dmg = w.dmg + (last && S.perks.last ? w.dmg : 0) + (!h.a.alert ? 2 : 0);
         if (w.pellets && h.t > 13) dmg = 1;
-        C.damage(h.a, dmg, { how: 'gun', d: h.t, last, by: 'p' });
+        C.damage(h.a, dmg, { how: 'gun', d: h.t, last, by: 'p', from: [p.x, p.z] });
       } else if (h.keg) C.popKeg(h.keg, 'p');
       else if (h.wall) for (let k = 0; k < 4; k++) this.particles.emit(h.wall === 'dirt' ? KIND.dust : KIND.chips, ex, ey, ez, (Math.random() - 0.5) * 3 - d[0] * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 3 - d[2] * 2, 0.6, 0.8);
     }
@@ -560,7 +651,10 @@ export class Game {
     this.flash(o[0], o[1], o[2], w.pellets ? 24 : 17, [4, 2.6, 1.1], 0.08);
     this.particles.emit(KIND.smoke, o[0] + (bx / bl) * 0.5, o[1], o[2] + (bz / bl) * 0.5, (bx / bl) * 1.5, 0.6, (bz / bl) * 1.5, 1.6 + Math.random(), w.pellets ? 0.8 : 0.45);
     p.recoil = 1;
+    p.smokeT = w.pellets ? 0.9 : 0.6; // the barrel smokes for a moment after
+    if (S.weapon === 'rifle') this.brass(1, 1); // a lever gun throws each empty as it is worked
     this.shake(w.pellets ? 0.35 : w.dmg > 4 ? 0.3 : 0.14);
+    this.ui.rumble(w.pellets ? 0.5 : w.dmg > 4 ? 0.4 : 0.22, 60);
     this.sfx(w.snd);
     C.noise(p.x, p.z, 80);
     return true;
@@ -651,6 +745,7 @@ export class Game {
     if (!this.active || this.paused) return;
     const post = this.engine.post, p = this.p;
     if (this.slowT > 0) { this.slowT -= dt; this.timeScale = lerp(this.timeScale, this.slowScale, Math.min(1, dt * 14)); }
+    else if (this.stopT > 0) { this.stopT -= dt; this.timeScale = 0.06; if (this.stopT <= 0) this.timeScale = 1; }
     else this.timeScale = lerp(this.timeScale, 1, Math.min(1, dt * 5));
     post.deadEye = lerp(post.deadEye, this.slowT > 0 ? 0.75 : 0, Math.min(1, dt * 6));
     post.hurt = Math.max(p.hp > 0 && p.hp <= p.max * 0.25 ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0, post.hurt - dt * 2.2);
@@ -696,8 +791,16 @@ export class Game {
         this.fight = {};
       }
       this.wasHot = C.hot;
-      const near = C.actors.filter((a) => !a.dead).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
-      this.wakes.forEach((w, i) => { const a = near[i]; w.x = a ? a.x : 1e6; w.z = a ? a.z : 1e6; w.radius = a && a.k.mounted ? 3 : 1.4; });
+      // whoever is nearest, friend, foe or townsman, parts the grass and darkens the ground they stand on
+      const near = C.actors.filter((a) => !a.dead);
+      for (const id in this.npcs) { const n = this.npcs[id]; if (!n.fighting && !n.ent.hidden) near.push({ x: n.x, z: n.z, k: NOBODY }); }
+      near.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+      // (the last of them is Dot's, when she is standing by)
+      const d = this.dot, dotOn = !p.mounted && d.ent && !d.ent.hidden;
+      this.wakes.forEach((w, i) => {
+        const a = dotOn && i === this.wakes.length - 1 ? { x: d.x, z: d.z, k: { mounted: 1 } } : near[i];
+        w.x = a ? a.x : 1e6; w.z = a ? a.z : 1e6; w.radius = a && a.k.mounted ? 3 : a && a.k.prop ? 1.9 : 1.4;
+      });
     }
     this.pose(dt, time);
     this.people(dt, time);
@@ -714,16 +817,17 @@ export class Game {
     p.recoil = Math.max(0, p.recoil - dt * 7); p.flinch = Math.max(0, p.flinch - dt * 4);
     // who are you pointing at
     this.pickT = (this.pickT || 0) - dt;
+    if (this.lockT > 0) this.lockT -= dt;
     if (this.pickT <= 0) {
       this.pickT = 0.12;
-      const w = GUNS[S.weapon], range = w.melee ? 30 : w.range, cam = this.engine.cam;
+      const cam = this.engine.cam, kept = this.lockT > 0;
       let best = null, bs = 1e9;
-      for (const a of C.foes()) {
+      for (const a of this.marks()) {
         const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz);
-        if (d > range || (!a.alert && d > 45)) continue;
-        if (!C.open(p.x, p.y + 1.45, p.z, a.x, a.y + 1.1, a.z)) continue;
+        if (kept && a.id === this.lock) { best = a; break; } // the one you chose yourself, for as long as that lasts
         const front = (dx * cam.fwd[0] + dz * cam.fwd[2]) / (d || 1);
-        const s = d * (1.6 - 0.6 * front) * (a.id === this.lock ? 0.35 : this.target === a ? 0.8 : 1) * (a.state === 'lock' || a.fanT > 0 ? 0.7 : 1);
+        // (one who is winded and open is worth turning to; so is a powder man with a charge to set)
+        const s = d * (1.6 - 0.6 * front) * (a.id === this.lock ? 0.35 : this.target === a ? 0.8 : 1) * (a.state === 'lock' || a.fanT > 0 ? 0.7 : 1) * (a.open ? 0.6 : 1) * (a.job ? 0.5 : 1);
         if (s < bs) { bs = s; best = a; }
       }
       this.target = best;
@@ -739,6 +843,19 @@ export class Game {
       this.calmT = (this.calmT || 0) + dt;
       const cap = Math.ceil(p.max * TUNE[this.difficulty].regen);
       if (this.calmT > 3 && p.hp < cap) { this.regenT = (this.regenT || 0) + dt; if (this.regenT > 1.2) { this.regenT = 0; p.hp = Math.min(cap, p.hp + 1); } }
+      // and your hands see to the guns: the one you hold first, then whatever is on your belt
+      if (this.calmT > 2.2 && p.reloadT <= 0 && !this.auto) {
+        const held = GUNS[S.weapon];
+        if (!held.melee && (S.loaded[S.weapon] || 0) < held.mag && S.ammo[held.ammo] > 0) this.reload();
+        else if (this.calmT > 4.5) {
+          for (const k of S.guns) {
+            const w = GUNS[k], n = Math.min(w.mag - (S.loaded[k] || 0), S.ammo[w.ammo]);
+            if (k === S.weapon || n <= 0) continue;
+            S.loaded[k] = (S.loaded[k] || 0) + n; S.ammo[w.ammo] -= n; this.calmT = 3.2; this.sfx('cock');
+            break;
+          }
+        }
+      }
     } else this.calmT = 0;
     if (p.healT > 0) { p.healT -= dt; if (p.healT <= 0) { p.hp = Math.min(p.max, p.hp + 6); this.float(p.x, p.y + 2.4, p.z, '+6', GREEN); for (let i = 0; i < 10; i++) this.particles.emit(KIND.heal, p.x + (Math.random() - 0.5), p.y + 0.6 + Math.random(), p.z + (Math.random() - 0.5), 0, 1.5, 0, 0.9, 1); } }
     if (p.slashT > 0) {
@@ -749,7 +866,7 @@ export class Game {
           const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz);
           if (d < 2.5 * (a.k.mounted ? 1.3 : 1) && Math.abs(angDiff(Math.atan2(-dz, dx), p.yaw)) < 1.25) {
             if (S.knife && !a.alert && !a.k.boss && !a.k.mounted && a.k.ai !== 'beast') { C.takedown(a); this.sfx('stab'); continue; }
-            C.damage(a, (S.knife ? 3 + (S.perks.close ? 2 : 0) : 1) * (a.alert ? 1 : 2), { how: 'knife', by: 'p', d }); this.sfx('stab'); this.shake(0.2);
+            C.damage(a, (S.knife ? 3 + (S.perks.close ? 2 : 0) : 1) * (a.alert ? 1 : 2), { how: 'knife', by: 'p', d, from: [p.x, p.z] }); this.sfx('stab'); this.shake(0.2);
             this.particles.trails.burst(TRAIL.impact, a.x - dx * 0.25, a.y + (a.k.h || 1.7) * 0.6, a.z - dz * 0.25, S.knife ? 7 : 5, S.knife ? 0.9 : 0.6, { inner: 0.3, dur: 0.05 });
           }
         }
@@ -761,7 +878,11 @@ export class Game {
     if (ml > 0.2 || p.rollT > 0) this.walk = null; // your thumb outranks the plan
     else if (this.walk) { [mx, mz] = this.follow(dt); ml = Math.hypot(mx, mz); }
     let speed = 0, vx = 0, vz = 0;
-    if (p.rollT > 0) { p.rollT -= dt; speed = 11.5; vx = p.rollDir[0] * speed; vz = p.rollDir[1] * speed; }
+    if (p.rollT > 0) {
+      // quick out of the blocks and slower at the end; the ground covered is the same
+      speed = 11.5 * (1.25 - 0.5 * (1 - p.rollT / 0.44));
+      p.rollT -= dt; vx = p.rollDir[0] * speed; vz = p.rollDir[1] * speed;
+    }
     else if (p.mounted) {
       const want = ml > 0.1 ? Math.atan2(-mz, mx) : p.yaw;
       if (ml > 0.1) p.yaw += clamp(angDiff(want, p.yaw), -3 * dt, 3 * dt);
@@ -771,7 +892,6 @@ export class Game {
     } else if (ml > 0.08 && p.healT <= 0) {
       speed = 5.9 * Math.min(1, ml) * (p.slashT > 0 ? 0.5 : 1);
       vx = (mx / ml) * speed; vz = (mz / ml) * speed;
-      if (speed > 4 && Math.random() < dt * 7) this.particles.emit(KIND.dust, p.x, p.y + 0.1, p.z, (Math.random() - 0.5) * 1.2, 0.4 + Math.random() * 0.5, (Math.random() - 0.5) * 1.2, 0.9, 0.6);
       if (!this.in.fire && !this.fireOnce && p.fireCd <= 0) p.yaw += angDiff(Math.atan2(-mz, mx), p.yaw) * Math.min(1, dt * 12);
     }
     if (vx || vz) {
@@ -787,6 +907,10 @@ export class Game {
       else { p.rollTr.forEach((r) => T.end(r)); p.rollTr = null; }
     }
     this.disturber.x = p.x; this.disturber.z = p.z; this.disturber.radius = p.mounted ? 3.2 : 1.6;
+    if (p.smokeT > 0) {
+      p.smokeT -= dt;
+      if (Math.random() < dt * 22) this.particles.emit(KIND.wisp, p.x + Math.cos(p.yaw) * 0.8 + p.vx * 0.05, p.y + (p.mounted ? 2.35 : 1.45), p.z - Math.sin(p.yaw) * 0.8 + p.vz * 0.05, (Math.random() - 0.5) * 0.3, 0.5 + Math.random() * 0.5, (Math.random() - 0.5) * 0.3, 0.7 + Math.random() * 0.6, 0.8);
+    }
     // trigger
     // a tap is remembered for a moment, so one made mid-roll or mid-recoil still counts
     if (this.fireOnce) { this.fireBuf = 0.35; this.fireOnce = false; }
@@ -799,8 +923,11 @@ export class Game {
   pose(dt, time) {
     const p = this.p, S = this.S, sp = Math.hypot(p.vx, p.vz);
     if (p.mounted) {
-      p.phase = (p.phase + dt * (0.9 + sp * 0.125)) % 1;
-      poseHorse(this.rideEnt.bones, p.phase, clamp(sp / 9.5, 0, 1), time);
+      const hr = this.rideRig || (this.rideRig = new HorseRig(3));
+      const tg = this.target;
+      poseHorse(this.rideEnt.bones, { vx: p.vx, vz: p.vz, yaw: p.yaw, time, pace: 13.2, look: tg ? angDiff(Math.atan2(-(tg.z - p.z), tg.x - p.x), p.yaw) : undefined }, hr, dt);
+      p.phase = hr.phase;
+      this.rideEnt.drag = hr.drag.out;
       const m = this.rideEnt.model, slope = (this.land.heightAt(p.x + Math.cos(p.yaw) * 1.2, p.z - Math.sin(p.yaw) * 1.2) - this.land.heightAt(p.x - Math.cos(p.yaw) * 1.2, p.z + Math.sin(p.yaw) * 1.2)) / 2.4;
       m4.rotation(m, 0, 1, 0, p.yaw);
       m4.rotation(_r, 0, 0, 1, Math.atan(slope) * 0.8);
@@ -809,19 +936,42 @@ export class Game {
       this.rideEnt.hit = p.hurtT > 0.3 ? 1 : 0;
       return;
     }
-    p.gait = lerp(p.gait, sp > 0.5 && p.rollT <= 0 ? 1 : 0, Math.min(1, dt * 9));
-    p.phase = (p.phase + dt * (1.0 + sp * 0.14)) % 1;
-    const w = GUNS[S.weapon], armed = !w.melee;
+    const rig = this.rig || (this.rig = new Rig(0));
+    const w = GUNS[S.weapon], armed = !w.melee, rolling = p.rollT > 0;
     const gesture = p.dead ? null : p.healT > 0 || p.reloadT > 0 ? 'reload' : p.slashT > 0 || p.throwT > 0 ? 'slash' : armed && (this.in.fire || p.fireCd > 0 || (this.target && this.combat.hot)) ? (S.weapon === 'rifle' || S.weapon === 'shotgun' ? 'long' : 'aim') : null;
-    posePerson(this.ent.bones, { phase: p.phase, gait: p.gait, time, seed: 0, gesture, act: p.slashT > 0 ? 1 - p.slashT / 0.32 : p.throwT > 0 ? 1 - p.throwT / 0.4 : 0, recoil: p.recoil, flinch: p.flinch, tuck: p.rollT > 0 ? 1 : 0 });
+    // the head finds whoever is marked, before the gun does
+    const tg = this.target, look = tg && !p.dead && !rolling ? angDiff(Math.atan2(-(tg.z - p.z), tg.x - p.x), p.yaw) : undefined;
+    if (p.wasRolling && !rolling) rig.land(1); // out of a roll: the knees take it
+    p.wasRolling = rolling;
+    posePerson(this.ent.bones, { vx: p.vx, vz: p.vz, yaw: p.yaw, time, seed: 0, gesture, look, act: p.slashT > 0 ? 1 - p.slashT / 0.32 : p.throwT > 0 ? 1 - p.throwT / 0.4 : 0, recoil: p.recoil, flinch: p.flinch, tuck: rolling ? 1 : 0, dead: p.dead ? p.deadT + 0.001 : 0 }, rig, dt);
+    p.gait = rig.g; p.phase = rig.phase;
+    this.ent.drag = rig.drag.out;
+    if (rig.step) { this.footfall(p, p.yaw, rig.step, sp); rig.step = 0; }
     const m = this.ent.model;
-    // a blow turns the body with it, so the arm sweeps the arc the blade draws
-    const sa = p.slashT > 0 ? 1 - p.slashT / 0.32 : 0, se = Math.min(1, Math.max(0, (sa - 0.12) / 0.5)), twist = sa > 0 ? (p.slashSide || 1) * 0.5 * (1 - 2 * se * se * (3 - 2 * se)) * Math.sin(Math.min(1, sa * 1.6) * Math.PI * 0.5) : 0;
-    m4.rotation(m, 0, 1, 0, p.rollT > 0 ? Math.atan2(-p.rollDir[1], p.rollDir[0]) : p.yaw + twist);
-    if (p.rollT > 0) { m4.rotationAbout(_r, [0, 0.75, 0], 0, 0, 1, -(1 - p.rollT / 0.44) * TAU); m4.mul(m, m, _r); }
-    if (p.dead) { m4.rotation(_r, 0, 0, 1, -Math.min(1, p.deadT / 0.5) * 1.5); m4.mul(m, m, _r); }
-    m[12] = p.x; m[13] = p.y + (p.dead ? 0.06 : 0); m[14] = p.z;
-    this.ent.hit = p.hurtT > 0.3 ? 1 : 0;
+    if (p.dead) fallModel(m, p.yaw, p.deadT, p.fall ? p.fall[0] : -Math.cos(p.yaw), p.fall ? p.fall[1] : Math.sin(p.yaw), 0.5);
+    else {
+      // a blow turns the body with it, so the arm sweeps the arc the blade draws
+      const sa = p.slashT > 0 ? 1 - p.slashT / 0.32 : 0, se = Math.min(1, Math.max(0, (sa - 0.12) / 0.5)), twist = sa > 0 ? (p.slashSide || 1) * 0.5 * (1 - 2 * se * se * (3 - 2 * se)) * Math.sin(Math.min(1, sa * 1.6) * Math.PI * 0.5) : 0;
+      m4.rotation(m, 0, 1, 0, rolling ? Math.atan2(-p.rollDir[1], p.rollDir[0]) : p.yaw + twist);
+    }
+    let lift = p.dead ? 0.06 : 0;
+    if (rolling) {
+      // over the shoulder, low: it starts and ends a little slower than its middle
+      const u = 1 - p.rollT / 0.44, e = u * u * (3 - 2 * u);
+      m4.rotationAbout(_r, [0, 0.75, 0], 0, 0, 1, -(u * 0.45 + e * 0.55) * TAU); m4.mul(m, m, _r);
+      lift = -0.3 * Math.sin(Math.PI * u);
+    }
+    m[12] = p.x; m[13] = p.y + lift; m[14] = p.z;
+    this.ent.hit = clamp((p.hurtT - 0.25) / 0.2, 0, 1); // the flash fades; it does not switch off
+  }
+  // A foot comes down: a puff where it lands, on dry ground; a ring and drops where it is wet.
+  footfall(o, yaw, side, sp) {
+    const z = side === 1 ? 0.13 : -0.13, x = o.x + Math.sin(yaw) * z + Math.cos(yaw) * 0.1, zz = o.z + Math.cos(yaw) * z - Math.sin(yaw) * 0.1;
+    if (Math.hypot(x - this.engine.cam.target[0], zz - this.engine.cam.target[2]) > 60) return;
+    const P = this.particles, y = o.y + 0.06, level = this.land.waterAt(x, zz);
+    if (level > o.y + 0.03) { for (let i = 0; i < 3; i++) P.emit(KIND.spray, x, level + 0.05, zz, (Math.random() - 0.5) * 1.6, 1.4 + Math.random() * 1.6, (Math.random() - 0.5) * 1.6, 0.35 + Math.random() * 0.25, 0.5); return; }
+    const n = sp > 4 ? 2 : 1;
+    for (let i = 0; i < n; i++) P.emit(KIND.dust, x, y, zz, -o.vx * 0.12 + (Math.random() - 0.5) * 0.9, 0.25 + Math.random() * 0.5, -o.vz * 0.12 + (Math.random() - 0.5) * 0.9, 0.55 + Math.random() * 0.5, 0.42 + Math.random() * 0.3);
   }
   people(dt, time) {
     const p = this.p;
@@ -833,7 +983,14 @@ export class Game {
       const dx = p.x - n.x, dz = p.z - n.z, d = Math.hypot(dx, dz);
       n.yaw += angDiff(d < 9 || n.speaking ? Math.atan2(-dz, dx) : n.home[2], n.yaw) * Math.min(1, dt * 4);
       n.y = this.land.heightAt(n.x, n.z);
-      posePerson(n.ent.bones, { phase: 0, gait: 0, time, gesture: n.speaking ? 'talk' : n.idle, seed: n.seed });
+      // the head turns to you before the feet do, and from further off
+      const look = d < 16 ? angDiff(Math.atan2(-dz, dx), n.yaw) : undefined;
+      // someone with nothing in their hands touches their hat as you come up
+      if (d < 5.5 && n.farT > 4 && !n.idle && !this.combat.hot) n.tipT = 1.15;
+      n.farT = d < 7.5 ? 0 : (n.farT ?? 9) + dt;
+      if (n.tipT > 0) n.tipT -= dt;
+      posePerson(n.ent.bones, { yaw: n.yaw, time, gesture: n.speaking ? 'talk' : n.tipT > 0 ? 'tip' : n.idle, seed: n.seed, look: look !== undefined && Math.abs(look) < 1.9 ? look : undefined }, n.rig || (n.rig = new Rig(n.seed || 0)), dt);
+      n.ent.drag = n.rig.drag.out;
       m4.rotation(n.ent.model, 0, 1, 0, n.yaw);
       n.ent.model[12] = n.x; n.ent.model[13] = n.y; n.ent.model[14] = n.z;
     }
@@ -846,10 +1003,16 @@ export class Game {
     if (d.call) {
       const dx = p.x - d.x, dz = p.z - d.z, l = Math.hypot(dx, dz);
       if (l < 3.2) d.call = false;
-      else { sp = Math.min(13, l * 1.2 + 3); const [x, z] = this.collide(d.x + (dx / l) * sp * dt, d.z + (dz / l) * sp * dt, 0.9); d.x = x; d.z = z; d.yaw += angDiff(Math.atan2(-dz, dx), d.yaw) * Math.min(1, dt * 5); }
+      else { // she eases up as she arrives, over whatever pace you are walking away at
+        sp = Math.min(13, (l - 2.6) * 1.5 + 1.6 + Math.max(0, (p.vx * dx + p.vz * dz) / l)); const [x, z] = this.collide(d.x + (dx / l) * sp * dt, d.z + (dz / l) * sp * dt, 0.9); d.x = x; d.z = z; d.yaw += angDiff(Math.atan2(-dz, dx), d.yaw) * Math.min(1, dt * 5); }
     }
-    d.phase = (d.phase + dt * (0.9 + sp * 0.125)) % 1;
-    poseHorse(d.ent.bones, d.phase, clamp(sp / 9, 0, 1), time + 3);
+    // left to herself she puts her head down and grazes; she looks up when you come near
+    const near = Math.hypot(p.x - d.x, p.z - d.z);
+    d.easeT = sp > 0.3 || near < 5 ? 0 : (d.easeT || 0) + dt;
+    const dr = this.dotRig || (this.dotRig = new HorseRig(1));
+    poseHorse(d.ent.bones, { vx: Math.cos(d.yaw) * sp, vz: -Math.sin(d.yaw) * sp, yaw: d.yaw, time: time + 3, pace: 13, graze: d.easeT > 2.5 }, dr, dt);
+    d.phase = dr.phase;
+    d.ent.drag = dr.drag.out;
     m4.rotation(d.ent.model, 0, 1, 0, d.yaw);
     d.ent.model[12] = d.x; d.ent.model[13] = this.land.heightAt(d.x, d.z); d.ent.model[14] = d.z;
   }
@@ -898,6 +1061,10 @@ export class Game {
     // whatever still stands between the camera and you is cut open round you
     this.engine.focus = this.busy && fo ? null : [p.x, p.y + (p.mounted ? 1.6 : 1.05), p.z, p.mounted ? 3.0 : 2.1];
     cam.dist = lerp(cam.dist, wantD, wantD < cam.dist ? Math.min(1, kc * 2.5) : kc * 0.5);
+    // the view opens a little with speed: a gallop, a roll
+    const wide = fo || this.calm ? 0 : p.mounted ? clamp((sp - 5) / 8, 0, 1) * 0.085 : p.rollT > 0 ? 0.05 : 0;
+    this.fovK = lerp(this.fovK || 0, wide, 1 - Math.exp(-dt * (wide > (this.fovK || 0) ? 5 : 2.5)));
+    cam.fov = FOV0 + this.fovK;
     cam.update(this.engine.w / this.engine.h || 1.6, this.land); // so this frame's words face this frame's eye
   }
 
@@ -936,7 +1103,8 @@ export class Game {
       const u = f.t / f.life;
       if (u >= 1) { this.floaters.splice(i, 1); continue; }
       const d = Math.hypot(f.x - eye[0], f.y - eye[1], f.z - eye[2]);
-      text.line(f.text, f.x, f.y + u * 1.3, f.z, Math.max(0.42, d * 0.028), f.col, { emis: 1.3 * (1 - u * u), pull: 1.5 });
+      // (it lands a little large, settles, and slows as it rises)
+      text.line(f.text, f.x, f.y + (1 - (1 - u) * (1 - u)) * 1.35, f.z, Math.max(0.42, d * 0.028) * (1 + 0.55 * Math.exp(-f.t * 16)), f.col, { emis: 1.3 * (1 - u * u * u) + 1.2 * Math.exp(-f.t * 12), pull: 1.5 });
     }
     for (let i = this.barks.length - 1; i >= 0; i--) {
       const b = this.barks[i];
@@ -944,7 +1112,7 @@ export class Game {
       const u = b.t / b.life;
       if (u >= 1) { this.barks.splice(i, 1); continue; }
       const d = Math.hypot(b.x - eye[0], b.y - eye[1], b.z - eye[2]);
-      text.line(b.text, b.x, b.y + u * 1.4, b.z, Math.max(b.size, d * 0.034), b.col, { emis: 1.2 * (1 - u * u) });
+      text.line(b.text, b.x, b.y + (1 - (1 - u) * (1 - u)) * 1.4, b.z, Math.max(b.size, d * 0.034) * (1 + 0.3 * Math.exp(-b.t * 14)), b.col, { emis: 1.2 * (1 - u * u) });
     }
     text.flush();
   }
@@ -964,7 +1132,23 @@ export class Game {
     for (const L of C.lines) if (L.lock > 0.3) { const px = p.x - L.x, pz = p.z - L.z, tt = px * L.dir[0] + pz * L.dir[2]; if (tt > 0 && tt < L.len && Math.hypot(px - L.dir[0] * tt, pz - L.dir[2] * tt) < 2) danger = [p.x - L.dir[2] * 3, p.z + L.dir[0] * 3]; }
     const cy = this.engine.cam.yaw, toIn = (wx, wz) => { const fx = -Math.sin(cy), fz = -Math.cos(cy); i.my = wx * fx + wz * fz; i.mx = -wx * fz + wz * fx; };
     this.dangerT = danger ? (this.dangerT || 0) + dt : 0;
+    // a lit charge comes before anybody: the most urgent one you can still reach
+    let fuse = null;
+    for (const c of C.charges) { const d = Math.hypot(c.x - p.x, c.z - p.z); if (d / 5.9 < c.fuse - (novice ? 1.5 : 0.5) && (!fuse || c.fuse < fuse.fuse)) fuse = c; }
+    // and a powder man with a charge to set comes before the rest (it has read the hint)
+    this.botMarkT = (this.botMarkT || 0) - dt;
+    if (this.botMarkT <= 0) {
+      this.botMarkT = 0.4;
+      const sap = this.marks().filter((a) => a.job).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+      if (sap) this.markFoe(sap);
+    }
     if (danger && this.dangerT > (novice ? 0.7 : 0.28)) { const dx = p.x - danger[0], dz = p.z - danger[1], l = Math.hypot(dx, dz) || 1; toIn(dx / l, dz / l); this.roll(); }
+    else if (fuse) {
+      this.botT = (this.botT || 0) - dt;
+      if (this.botT <= 0 || this.botFuse !== fuse) { this.botT = 0.5; this.botFuse = fuse; this.botWay = this.route(p.x, p.z, fuse.x, fuse.z)[0]; }
+      const dx = this.botWay[0] - p.x, dz = this.botWay[1] - p.z, l = Math.hypot(dx, dz) || 1;
+      toIn(dx / l, dz / l); i.fire = !!t && !(t.k.plate && !t.open);
+    }
     else if (t) {
       const dx = t.x - p.x, dz = t.z - p.z, d = Math.hypot(dx, dz) || 1, w = GUNS[S.weapon], side = Math.sin(this.engine.time * 0.9) > 0 ? 1 : -1;
       const hand = w.melee || (!(S.loaded[S.weapon] > 0) && !(S.ammo[w.ammo] > 0));
@@ -972,10 +1156,17 @@ export class Game {
       const push = d > want + tol ? 1 : d < want - tol ? -1 : 0;
       const sw = novice ? 0.25 : 0.7;
       toIn((dx / d) * push - (dz / d) * side * sw, (dz / d) * push + (dx / d) * side * sw);
-      i.fire = true;
+      // behind his plate he is not worth the lead (the novice finds that out a shot at a time)
+      i.fire = !(t.k.plate && !t.open) || hand || (novice && Math.sin(this.engine.time * 2.3) > 0.6);
       this.dynCd = (this.dynCd || 0) - dt;
       if (S.items.dynamite > 0 && d > 9 && d < 20 && this.dynCd <= 0 && C.foes().filter((a) => Math.hypot(a.x - t.x, a.z - t.z) < 5).length >= 2) { this.throwDyn(); this.dynCd = 4; }
-    } else if (foes.length) { const a = foes[0], dx = a.x - p.x, dz = a.z - p.z, l = Math.hypot(dx, dz) || 1; toIn(dx / l, dz / l); }
+    } else if (foes.length) {
+      // nobody in sight: go and find the nearest, round whatever stands between (thought about twice a second)
+      this.botT = (this.botT || 0) - dt;
+      if (this.botT <= 0 || !this.botWay || this.botFuse) { this.botT = 0.5; this.botFuse = null; const a = foes.sort((m, n) => Math.hypot(m.x - p.x, m.z - p.z) - Math.hypot(n.x - p.x, n.z - p.z))[0]; this.botWay = this.route(p.x, p.z, a.x, a.z)[0]; }
+      const dx = this.botWay[0] - p.x, dz = this.botWay[1] - p.z, l = Math.hypot(dx, dz) || 1;
+      toIn(dx / l, dz / l);
+    }
     if (!this.combat.hot && S.guns.length) for (const k of S.guns) if ((S.loaded[k] || 0) < GUNS[k].mag && S.ammo[GUNS[k].ammo] > 0 && p.reloadT <= 0) { S.weapon = k; this.reload(); break; }
     if (S.guns.includes('colt') && S.weapon !== 'colt' && (S.loaded.colt > 0 || S.ammo.b > 0)) S.weapon = 'colt';
   }

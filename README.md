@@ -22,6 +22,31 @@ Between them: Dot the grey mare (ride her, whistle for her), a sheriff who is si
 a doctor, a saloon that trades in advice, Grey Heron and Dawn Runner of the mesa, a well, a bell
 you probably should not ring, and coyotes in the open country.
 
+## Chapter two: THE MESA
+
+Crowe was hired. The railroad wants the mesa's water, and a letter in a neat hand says how it
+means to get it. Eleven more stages on the same save (finish chapter one, or load a finished
+save and talk to Pike), four fights, each harder than the one before:
+
+1. **Morning, the depot yard.** Company men among the survey stores, the first scatterguns, and
+   a handcar with three more when the yard thins.
+2. **Noon dust, the windmill.** A Gatling behind its shield, looking down the way you come.
+3. **Dusk, the Sisters.** The pay wagon between two rocks: riders and spike drivers, and then
+   the outriders come back up the road.
+4. **Night, the west wall.** A powder party under the Gatling's cover, lighting charges along
+   the canyon wall. Let three go and the wall is down. Then Foreman Gannet. Dawn Runner fights
+   beside you.
+
+New in it, each announced the first time you meet it:
+
+- a scattergun shows its **cone** before it fires: step out of it; two barrels, then a long reload
+- a spike driver's **plate** turns lead from the front; his maul shows a **ring** before it lands,
+  and he is open while he is winded
+- the Gatling shows its **line**, spins up, and then has to cool; the shield covers only the front
+- a powder man kneels to set a **charge**; a lit one counts down over its `[%]`, and walking onto
+  it pulls the fuse. The objective always points at the most urgent one and shows the wall's tally
+- Bram will **plate** a hide vest; Grey Heron's people know the canyon in the dark
+
 ### Fighting
 
 Everything dangerous announces itself in glyphs before it lands, and the fight is about reading
@@ -35,8 +60,12 @@ those and not being there:
 - **red kegs** take everything near them when shot
 - hitting someone who has not seen you counts for more, and they see less far at night
 
-You aim by marking: hold FIRE to shoot whoever is in the `[ ]`, or tap an enemy to choose. Moving
-spreads your shots; standing still gets you hit. Six rounds, then you are loading.
+You aim by marking: hold FIRE to shoot whoever is in the `[ ]`, or tap an enemy to choose (`Tab`
+or a shoulder button walks the mark from one to the next, and the one you chose stays chosen).
+Anyone hunting you from outside the picture is a `>` on the edge of the screen, pointing at
+them, and it brightens as their shot comes due. Moving spreads your shots; standing still gets
+you hit. Six rounds, then you are loading; when it has been quiet for a moment your hands load
+for you.
 
 **Hard but fair.** However many of them there are, only a couple attack you at the same moment;
 the rest move, flank and wait their turn. Someone who has just spotted you takes a moment to
@@ -54,18 +83,29 @@ the saddle, win at a quarter health ...) each earn a name and a lasting edge.
 ## Play
 
 Open `index.html` in a modern browser, desktop or phone. Progress is kept on the device; every
-stage and the approach to every fight is a checkpoint.
+stage and the approach to every fight is a checkpoint. Thumbs, keys or a gamepad: whichever you
+touched last is the one the screen speaks, so every button shows its own key or pad button, and
+the ledger's HANDS page is written for what you are holding.
 
 - **getting about:** tap the ground and you walk there, round any building in the way; tap a
   person to walk up and talk; tap `[ GO ]` on the objective (or press `T`) to be taken to it,
-  stopping short of a fight. Whistle and ride for the long hauls.
+  stopping short of a fight. On a long road `[ GO ]` whistles for Dot and rides you there.
 - **touch:** the left thumb is a stick anywhere in the lower left: push to move, and sideways
   also turns the view, so you steer as you go and forward is always where you are headed.
   Drag the picture to look, tap an enemy to mark them;
   `FIRE` `ROLL` `LOAD` `SWAP` `HEAL` `DYN` and a context button (`TALK`, `RIDE`, `WHISTLE` ...)
 - **keys:** `W A S D` or the arrows move and steer (by key position, so any keyboard layout
   works), mouse aims and fires, right-drag looks, `Space` roll, `R` load, `Q` swap, `H` heal,
-  `G` dynamite, `E` act, `T` go to the objective, `Esc` ledger and pause
+  `G` dynamite, `E` act, `T` go to the objective, `Tab` / `Shift+Tab` next and previous target,
+  `V` bring the view round behind you, `Esc` (or `P`, `M`) ledger and pause
+- **gamepad:** left stick moves, right stick looks, `RT` fire, `A` roll, `B` act, `X` load,
+  `Y` swap, `RB` / `LB` next and previous target, `LT` dynamite, D-pad up heal, left and right
+  through the weapons, `R3` view behind you, `SELECT` go to the objective, `START` ledger.
+  Hits and blasts rumble (there is a switch for it in the ledger)
+- **every menu by hand:** the title, the ledger, shops and answers are walked with the arrows
+  or the D-pad and taken with `Enter` / `A`; `Esc` / `B` backs out; number keys still pick an
+  answer directly. The ledger keeps THE TRAIL, a list of what is done and what is next, and the
+  game pauses itself when the page is hidden
 - **Tour the land** on the title screen is the engine showcase: ten camera set-ups, time of day, weather
 
 ## Build and test
@@ -73,12 +113,12 @@ stage and the approach to every fight is a checkpoint.
 ```
 npm install
 npm run build        # writes index.html (standalone) and dist/artifact.html (body fragment)
-npm run playtest     # a simple gunfighter plays chapter one start to finish in headless Chromium
+npm run playtest     # a simple gunfighter plays both chapters start to finish in headless Chromium
 npm run playtest -- --shots   # the same, saving a picture of every fight to shots/
 node scripts/stage.cjs 14 shots/falls.png          # jump to one stage and take a still
 node scripts/phoneshot.cjs                         # phone-sized stills of the HUD, talk, ledger
-node scripts/inputtest.cjs                         # real touches, keys and mouse against the controls
-node scripts/balance.cjs novice 10,16 4 normal   # plays big fights again and again, counts the deaths
+node scripts/inputtest.cjs                         # real touches, keys, mouse and a mocked gamepad against the controls, and how bodies move
+node scripts/balance.cjs novice 19,21,24,27 4 normal   # plays big fights again and again, counts the tries lost
 npm run shot -- shots/out.png "shot=main&ui=0" 1280 720 3     # an engine still
 ```
 
@@ -163,13 +203,38 @@ deploys (or run the workflow by hand from the Actions tab).
 22. **Fight dressing.** Rim light on figures, a white flash on a hit, bodies that come apart into
     their own glyphs, short-lived lights for muzzle flashes and blasts, tracers, shock rings,
     camera shake, a slow-motion sepia beat on the last kill of a fight.
+23. **Bodies move by springs, not by clips.** No figure has an animation file. Each keeps a small
+    rig: a stride that turns over with the ground it covers, and a bank of damped springs between
+    what it wants to do and where its bones are. So a gun comes up with a little overshoot,
+    weight leans into a run and back against a stop, hips turn toward a sidestep while the
+    shoulders stay on the target, the stride runs in reverse when you back away, a head finds
+    whoever it is watching before the feet turn, a blow rocks the body the way the bullet was
+    going, and a dead man falls that way with his limbs gone slack. A powder man goes down on
+    one knee to set his charge; a townsman with empty hands touches his hat as you come up.
+24. **Horses have gaits.** A four-beat walk, a trot on the diagonals, a gallop with the hind feet
+    landing together: the beats slide from one to the next with speed. They bank into a turn,
+    nod as they pull up, cock a hind foot at rest, and Dot puts her head down to graze when she
+    is left alone. A coyote gathers itself and goes through the air stretched out.
+25. **Cloth and hair have weight.** Coat tails, a dress, a neckerchief's knot, manes and tails
+    trail whatever carries them, flutter harder the faster they are dragged, and swing on past
+    when it stops: one lagging spring per figure, applied per glyph in the vertex shader.
+26. **Small things that seat it.** A soft dark patch under everyone who stands on the ground; dust
+    from each footfall, spray in the creek; empties tumbling out of a revolver as it is opened and
+    one flung from the lever gun at every shot; a thread of smoke off a barrel that has just
+    spoken. Health bars keep what was just lost lit for a beat before it drains, the mark closes
+    in on whoever you choose, a kill holds the world still for three frames, the view opens a
+    little at a gallop. The frame clock is steadied against timer jitter, panels lift into place
+    and buttons give under the thumb (the HUD's motion, the hold on a kill and the widening
+    view are all off under `prefers-reduced-motion`).
 
 ## Layout
 
 ```
 src/engine/   atlas, glsl, terrain, batch, sculpt, shadows, sky, particles, text, post, atmosphere
-src/world/    land (terrain), props, town (buildings + signs), people, actors (horses), world
-src/game/     game (you, guns, camera), combat (enemies, bullets, dynamite), chapter1, ui, signs, sfx
+src/world/    land (terrain), props, town (buildings + signs), people (figures and their rig),
+              actors (horses and their gaits), motion (springs, joints, falls, cloth drag), world
+src/game/     game (you, guns, camera), combat (enemies, bullets, dynamite, charges), chapter1,
+              chapter2, ui (HUD, menus, focus), pad (gamepad), signs, sfx
 src/tour.js   the engine showcase        src/main.js   boot, title, mode switching
 scripts/      build, playtest, inputtest, stage, phoneshot, shot, uitest, serve
 ```
@@ -177,10 +242,14 @@ scripts/      build, playtest, inputtest, stage, phoneshot, shot, uitest, serve
 Writing more of the game: a chapter is one file like `src/game/chapter1.js`. It adds people
 (`g.addNpc`) and things to use (`g.addThing`), lists each stage's hour, sky and fight (who
 spawns where), says what the objective is, and advances with `g.stage(n)`. New enemies are a
-row in `ENEMY` plus a brain method in `src/game/combat.js`.
+row in `ENEMY` plus a brain method in `src/game/combat.js`. A later chapter wraps the one
+before it, as `src/game/chapter2.js` does: same save, the stage counter carries on, and the
+people already in the world get new things to say.
 
 Verified in headless Chromium on a software rasteriser: the automated playthrough reaches the
-end of the chapter and there are no console errors. The test gunfighter is deliberately
-imperfect and usually dies one to four times on the way. Not yet played by hand on a physical
+end of chapter two and there are no console errors. The test gunfighter is deliberately
+imperfect; played as a novice it wins the depot and the Sisters first time, loses the windmill
+now and then, and loses the wall up to three times before it holds. The gamepad is exercised
+through a mocked pad, not a physical one. Not yet played by hand on a physical
 phone or measured on desktop GPUs; the page lowers resolution, then glyph density, if the frame
 rate drops.

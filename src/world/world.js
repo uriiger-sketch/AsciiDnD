@@ -9,7 +9,7 @@ import { Builder, buildTown } from './town.js';
 import * as P from './props.js';
 import { RAIL_Z, BOOTHILL, CREEK, POOL } from './land.js';
 
-// Where the first chapter happens.
+// Where the story happens.
 export const SPOT = {
   well: [5, 1.5],
   hay: [-89.6, -23.5],
@@ -17,6 +17,11 @@ export const SPOT = {
   anvil: [-76.6, -7.0],
   grave: [-99, -67],
   dig: [-131, -61],
+  // chapter two
+  yard: [22, 106], // the siding east of the depot
+  plat: [90.4, 47.2], // beside the survey wagon at the windmill
+  chest: [-596.6, -27.2], // the pay chest at the Sisters
+  wall: [366, -428], // the foot of the canyon's west wall, below the falls
 };
 
 export const PLACES = {
@@ -27,6 +32,7 @@ export const PLACES = {
   tipis: [268, 126],
   camp: [-196, -154],
   windmill: [84, 50],
+  sisters: [-600, -30],
 };
 
 export function buildWorld(gl, land, step = () => {}) {
@@ -195,6 +201,45 @@ export function buildWorld(gl, land, step = () => {}) {
   scatter(70, 1500, (x, z) => S(land.veg, x, z) < 0.5 && S(land.moist, x, z) < 0.3,
     (x, z) => place(pick(T.dead), x, z, r() * TAU, 0.8 + r() * 0.7));
   scatter(85, 1400, (x, z) => S(land.moist, x, z) > 0.72, (x, z) => place(pick(T.tree), x, z, r() * TAU, 0.8 + r() * 0.5, tintV()), 400);
+
+  // --- chapter two: what the company brought ----------------------------------------------
+  // Set down last and by hand (no dice thrown), so the seeded desert above is exactly as it was.
+  step('unloading freight');
+  {
+    const wagon = P.wagon(), stake = P.stake(), chest = P.chest();
+    // something solid enough to stop a bullet, either way
+    const cover = (x, z, hw, hd, yaw = 0, h = 1.75) => { B.rects.push({ x, z, hw, hd, yaw, h }); land.stamp(x, z, hw + 0.8, hd + 0.8, yaw, 0.7); };
+    // a stack of freight: two crates side by side and a third riding on them
+    const stack = (x, z, yaw = 0) => {
+      const c = Math.cos(yaw), sn = Math.sin(yaw), y = H(x, z) - 0.03, k = 1.9, w = 0.84 * k;
+      for (const d of [-0.5, 0.5]) cards.append(crate, x + c * d * w, y, z - sn * d * w, yaw + d * 0.12, k, null);
+      cards.append(crate, x + c * 0.08, y + 0.8 * k, z - sn * 0.08, yaw + 0.4, k * 0.86, null);
+      cover(x, z, w + 0.1, w / 2 + 0.1, yaw);
+    };
+    // the siding east of the depot
+    stack(8, 100, 0.2); stack(18, 111, -0.1); stack(24, 96.5, 1.4); stack(39, 109, 0.6);
+    place(barrel, 13.5, 105.5, 0.3, 1.05); place(barrel, 14.6, 106.3, 1.1, 1.0); place(crate, 35.5, 98.5, 0.7, 1.3);
+    // the survey party at the windmill: their wagon, their stores, and the line they mean to lay
+    const [mx, mz] = PLACES.windmill;
+    stack(mx - 26, mz + 16, 0.5); stack(mx - 18, mz, -0.3); stack(mx - 12, mz + 20, 1.2); stack(mx + 4, mz + 14, 0.1); stack(mx - 14, mz - 14, 0.9);
+    place(wagon, mx + 8, mz - 6, 0.5); cover(mx + 8, mz - 6, 2.1, 1.0, 0.5, 2.4);
+    for (let i = 0; i < 12; i++) place(stake, mx - 46 + i * 9, mz + 27 - i * 5.2, 0.3 + i, 1);
+    // the Sisters: two rocks on the old west road, and the pay wagon between them
+    const [sx, sz] = PLACES.sisters;
+    place(P.rock(57, 2.4), sx - 8, sz - 11, 0.4, 2.3); cover(sx - 8, sz - 11, 3.0, 3.0, 0, 6);
+    place(P.rock(38, 2.4), sx + 9, sz + 10, 2.1, 2.0); cover(sx + 9, sz + 10, 2.7, 2.7, 0, 6);
+    place(wagon, sx, sz, 0.25); cover(sx, sz, 2.1, 1.0, 0.25, 2.4);
+    place(chest, SPOT.chest[0], SPOT.chest[1], -0.5, 1.25);
+    stack(sx - 13, sz + 8, 0.3); stack(sx + 12, sz - 7, 1.1);
+    // the foot of the canyon's west wall: fallen rock to stand behind, and lamps on old claim posts
+    const fallen = P.rock(71, 1.6);
+    for (const [x, z, yw] of [[370, -432, 0.3], [367, -412, 1.9], [373, -447, 4.0]]) { place(fallen, x, z, yw, 1.15); cover(x, z, 1.5, 1.5, 0, 2.2); }
+    for (const [x, z] of [[357, -444], [357, -424], [357, -404]]) {
+      const y = H(x, z);
+      P.post(cards, x, y, z, 2.4, 0.5, P.COL.woodDark, 0, RAMP.WOOD);
+      lights.push({ pos: [x + 0.4, y + 2.5, z], radius: 17, color: [1.7, 1.0, 0.45], intensity: 0.95, flicker: 0.2, seed: z, nightOnly: true });
+    }
+  }
 
   step('typesetting');
   const statics = new StaticBatch(gl, 128);

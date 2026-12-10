@@ -6,7 +6,7 @@ import { GLYPH_ASPECT, RAMP } from './atlas.js';
 export const RAMP_DEFS = Object.keys(RAMP).map((k) => `const int R_${k} = ${RAMP[k]};`).join('\n') + '\n';
 
 export const MAX_LIGHTS = 16;
-export const MAX_DISTURB = 8;
+export const MAX_DISTURB = 12;
 
 // Offsets (in floats) into the Frame uniform block. std140 with only mat4/vec4 members.
 export const F = {
@@ -103,6 +103,19 @@ vec3 windAt(vec2 xz){
   float flut = sin(dot(xz, vec2(dir.y, -dir.x)) * 0.8 + ph * 1.9 + g2 * 14.0);
   vec2 w = dir * (st * (0.22 + 1.55 * gust)) + vec2(-dir.y, dir.x) * (flut * 0.2 * st);
   return vec3(w, gust);
+}
+
+// Whoever stands on the ground darkens it a little where they stand: it seats them on it,
+// at noon as much as at evening.
+float contact(vec2 xz){
+  float k = 1.0;
+  int nd = int(u_counts.y);
+  for (int i = 0; i < nd; i++) {
+    vec4 ds = u_disturb[i];
+    float d = length(xz - ds.xy) / (ds.z * 0.62);
+    if (d < 1.0) { float f = 1.0 - d; k *= 1.0 - 0.5 * f * f * (3.0 - 2.0 * f); }
+  }
+  return k;
 }
 
 // One cloud field for both the sky and the shadows it drops on the land.

@@ -308,6 +308,51 @@ export function wagon() {
   return s.bake({ res: 0.12, clipY: 0.03, seed: 6 });
 }
 
+// A Gatling gun on its carriage, pointing along +x: two spoked wheels, a trail down to the dirt
+// behind, a brass jacket round the barrels, a hopper, a crank, and an iron shield across the front.
+export function gatling() {
+  const s = new Sculpt();
+  const iron = { color: COL.iron, ramp: RAMP.METAL_IRON, flags: SOLID, k: 0.02 };
+  const brass = { color: srgb(0xc8963c), ramp: RAMP.METAL_BRASS, flags: SOLID, k: 0.02, emis: 0.08 };
+  const dark = { color: COL.woodDark, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 };
+  for (const z of [0.66, -0.66]) {
+    s.torus([0, 0.6, z], [0, 0, 1], 0.52, 0.07, dark);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI, c = Math.cos(a) * 0.5, sn = Math.sin(a) * 0.5;
+      s.capsule([-c, 0.6 - sn, z], [c, 0.6 + sn, z], 0.05, dark);
+    }
+  }
+  s.capsule([0, 0.6, -0.66], [0, 0.6, 0.66], 0.07, iron);
+  s.capsule([-0.1, 0.72, 0], [-1.75, 0.08, 0], 0.09, dark);
+  s.box([0, 0.86, 0], [0.22, 0.14, 0.2], 0.03, iron);
+  s.cylinder([-0.4, 1.08, 0], [1.3, 1.08, 0], 0.17, brass);
+  s.cylinder([1.3, 1.08, 0], [1.52, 1.08, 0], 0.125, iron);
+  s.box([-0.2, 1.36, 0], [0.15, 0.15, 0.09], 0.02, iron);
+  s.capsule([-0.5, 1.08, 0.2], [-0.5, 1.08, 0.44], 0.04, iron);
+  s.capsule([-0.5, 1.08, 0.44], [-0.5, 0.9, 0.44], 0.04, dark);
+  // the shield: two plates with the barrels between them
+  for (const z of [0.5, -0.5]) s.box([0.3, 1.12, z], [0.04, 0.52, 0.3], 0.02, iron);
+  s.box([0.3, 1.5, 0], [0.04, 0.14, 0.24], 0.02, iron);
+  return s.bake({ res: 0.1, clipY: 0.02, seed: 44 });
+}
+
+// A surveyor's stake with a rag of company green tied to the top.
+export function stake() {
+  const s = new Sculpt();
+  s.capsule([0, 0, 0], [0, 1.5, 0], 0.045, { color: COL.woodPale, ramp: RAMP.TOWN_GRAIN, flags: SOLID, k: 0 });
+  s.box([0.2, 1.36, 0], [0.2, 0.11, 0.02], 0.01, { color: srgb(0x3f7a5c), ramp: RAMP.CLOTH, flags: SOLID | FLAG.SWAY, k: 0, sway: 0.25, emis: 0.05 });
+  return s.bake({ res: 0.09, clipY: 0.02, seed: 45 });
+}
+
+// An iron-bound pay chest.
+export function chest() {
+  const s = new Sculpt();
+  s.box([0, 0.3, 0], [0.5, 0.3, 0.32], 0.04, { color: COL.woodDark, ramp: RAMP.TOWN_LAP, flags: SOLID, k: 0 });
+  for (const x of [-0.3, 0.3]) s.box([x, 0.3, 0], [0.05, 0.32, 0.34], 0.02, { color: COL.iron, ramp: RAMP.METAL_IRON, flags: SOLID, k: 0 });
+  s.box([0, 0.34, 0.33], [0.07, 0.08, 0.03], 0.01, { color: srgb(0xc8963c), ramp: RAMP.METAL_BRASS, flags: SOLID, k: 0, emis: 0.15 });
+  return s.bake({ res: 0.09, clipY: 0.02, seed: 46 });
+}
+
 export function well() {
   const s = new Sculpt();
   const stone = { color: srgb(0x9d9285), ramp: RAMP.TOWN_STONE, flags: SOLID, k: 0.06 };

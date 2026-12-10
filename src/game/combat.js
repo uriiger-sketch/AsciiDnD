@@ -3,8 +3,9 @@
 
 import { m4, clamp, lerp, TAU } from '../engine/math.js';
 import { KIND, TRAIL } from '../engine/particles.js';
-import { posePerson } from '../world/people.js';
-import { poseHorse } from '../world/actors.js';
+import { posePerson, Rig } from '../world/people.js';
+import { fallModel, fallAngle } from '../world/motion.js';
+import { poseHorse, HorseRig } from '../world/actors.js';
 import { DEEDS } from './game.js';
 
 const RED = [1, 0.25, 0.14], HOT = [1, 0.55, 0.2], PALE = [0.95, 0.9, 0.78], BLUE = [0.6, 0.8, 1];
@@ -23,7 +24,18 @@ export const ENEMY = {
   crowe: { name: 'SILAS CROWE', tpl: 'crowe', ai: 'crowe', hp: 90, speed: 4.6, sight: 140, scale: 1.12, boss: 1, drop: { money: [60, 60] } },
   deputy: { name: 'deputy', tpl: 'gunman', ai: 'gun', hp: 26, speed: 4.2, sight: 60 },
   scout: { name: 'scout', tpl: 'gunman', ai: 'gun', hp: 24, speed: 4.8, sight: 75, long: 1 },
+  // chapter two: the company's men
+  scatter: { name: 'scattergun man', tpl: 'scatter', ai: 'scatter', hp: 11, speed: 5.0, sight: 55, drop: { money: [2, 5], b: [2, 4] } },
+  crank: { name: 'the Gatling crew', tpl: 'crank', ai: 'crank', hp: 12, speed: 3.6, sight: 120, drop: { money: [3, 7], b: [6, 10] } },
+  gatling: { name: 'Gatling gun', tpl: 'gatling', ai: 'prop', hp: 1, prop: 1, h: 1.25, r: 0.85 },
+  driver: { name: 'spike driver', tpl: 'driver', ai: 'driver', hp: 24, speed: 3.9, sight: 60, scale: 1.18, plate: 1, drop: { money: [3, 8], b: [2, 5] } },
+  sapper: { name: 'powder man', tpl: 'sapper', ai: 'sapper', hp: 8, speed: 5.2, sight: 55, drop: { money: [1, 4] } },
+  gannet: { name: 'FOREMAN GANNET', tpl: 'gannet', ai: 'gannet', hp: 84, speed: 4.3, sight: 140, scale: 1.3, boss: 1, plate: 1, drop: { money: [80, 80] } },
 };
+// a scattergun's cone: how far it reaches, and its half-angle
+const REACH = 9.5, CONE = 0.3;
+// a set charge: seconds to plant it, seconds on its fuse (stretched by the difficulty's `tele`)
+const PLANT = 4, FUSE = 15;
 
 // How hard the fights are. tokens: how many of them may be attacking you at the same moment
 // (the rest move, flank and wait their turn); melee: the same for knife men; dmg: how much
@@ -41,6 +53,7 @@ export class Combat {
   constructor(g, templates) {
     this.g = g; this.T = templates;
     this.actors = []; this.bullets = []; this.sticks = []; this.kegs = []; this.pickups = []; this.lines = [];
+    this.charges = []; this.sites = []; this.blown = 0; // set charges, where they go, and how many have gone off
     this.pool = {};
     this.nextId = 1;
     this.hot = false; // is anyone hunting you right now
@@ -79,7 +92,7 @@ export class Combat {
   entity(key) {
     const free = this.pool[key] && this.pool[key].pop();
     if (free) { free.hidden = false; free.dis = 0; free.hit = 0; return free; }
-    return this.g.entities.add({ template: this.T[key], fill: 0.2, rim: 1.1, minPx: 7, key });
+    return this.g.entities.add({ template: this.T[key] || this.g.bake(key), fill: 0.2, rim: 1.1, minPx: 7, key });
   }
   release(e) { e.hidden = true; (this.pool[e.key] || (this.pool[e.key] = [])).push(e); }
   spawn(kind, x, z, o = {}) {
@@ -91,6 +104,12 @@ export class Combat {
     a.ent.tone = k.tone || o.tone || null;
     this.actors.push(a);
     return a;
+  }
+  // A Gatling on its carriage and the man who turns it. The gun is a thing, not a man: bullets
+  // ring off it, and it stands between its crew and whatever is in front of it.
+  addGatling(x, z, yaw, o = {}) {
+    const gun = this.spawn('gatling', x, z, { team: 2, yaw, alert: 0 });
+    return this.spawn('crank', x - Math.cos(yaw) * 1.25, z + Math.sin(yaw) * 1.25, Object.assign({ gun, yaw }, o));
   }
   addKeg(x, z) {
     const e = this.entity('keg');
@@ -109,6 +128,7 @@ export class Combat {
     for (const s of this.sticks) T.end(s.tr);
     for (const a of this.actors) if (a.tr) { a.tr.forEach((r) => T.end(r)); a.tr = null; }
     this.bullets = []; this.sticks = []; this.kegs = []; this.pickups = []; this.lines = [];
+    this.charges = []; this.sites = []; this.blown = 0;
     this.hot = false;
   }
   alive(group) { let n = 0; for (const a of this.actors) if (!a.dead && a.team === 1 && (!group || a.group === group)) n++; return n; }
@@ -132,7 +152,7 @@ export class Combat {
       const cy = a.y + (a.k.h || 1.75) * 0.55, cx = a.x - o[0], cz = a.z - o[2], cyy = cy - o[1];
       const t = cx * d[0] + cyy * d[1] + cz * d[2];
       if (t < 0 || t > best.t) continue;
-      const px = cx - d[0] * t, py = (cyy - d[1] * t) * 0.6, pz = cz - d[2] * t, r = (a.k.mounted ? 1.0 : 0.55) * (a.k.scale && a.k.scale < 1 ? 0.8 : 1);
+      const px = cx - d[0] * t, py = (cyy - d[1] * t) * 0.6, pz = cz - d[2] * t, r = (a.k.r || (a.k.mounted ? 1.0 : 0.55)) * (a.k.scale && a.k.scale < 1 ? 0.8 : 1);
       if (px * px + py * py + pz * pz < r * r) best = { t, a };
     }
     for (const k of this.kegs) {
@@ -149,7 +169,7 @@ export class Combat {
   }
   bullet(a, tx, ty, tz, o = {}) {
     const g = this.g, c = Math.cos(a.yaw), s = Math.sin(a.yaw);
-    const x = a.x + c * 0.7, y = a.y + (a.k.mounted ? 2.2 : 1.38 * (a.k.scale || 1)), z = a.z - s * 0.7;
+    const [x, y, z] = o.from || [a.x + c * 0.7, a.y + (a.k.mounted ? 2.2 : 1.38 * (a.k.scale || 1)), a.z - s * 0.7];
     let dx = tx - x, dy = ty - y, dz = tz - z;
     const l = Math.hypot(dx, dy, dz) || 1, err = o.err ?? 0.055, ang = Math.atan2(dz, dx) + (Math.random() - 0.5) * 2 * err + (o.off || 0), hd = Math.hypot(dx, dz), sp = o.speed || 34;
     const T = g.particles.trails, tr = T.start(a.team === 1 ? TRAIL.foeShot : TRAIL.allyShot);
@@ -173,10 +193,37 @@ export class Combat {
     if (this.g.onAlert) this.g.onAlert(a);
     for (const o of this.actors) if (!o.dead && o.team === 1 && !o.alert && Math.hypot(o.x - a.x, o.z - a.z) < 34) { o.alert = 1; o.bang = 0.8; o.react = (0.9 + Math.random() * 1.3) * R; o.seen = a.seen; if (o.state === 'idle') o.state = 'chase'; }
   }
+  // iron answers a bullet: sparks, a ring, and nothing else
+  clang(a, x, y, z) {
+    const g = this.g;
+    a.hitT = 0.07;
+    g.float(x, y + 0.5, z, 'clang', [0.72, 0.78, 0.86]);
+    for (let i = 0; i < 5; i++) g.particles.emit(KIND.spark, x, y, z, (Math.random() - 0.5) * 6, 1 + Math.random() * 3, (Math.random() - 0.5) * 6, 0.25 + Math.random() * 0.2, 0.9);
+    g.sfx('clang', Math.hypot(x - g.p.x, z - g.p.z));
+  }
   damage(a, dmg, info = {}) {
     if (a.dead) return;
     const g = this.g;
-    a.hp -= dmg; a.hitT = 0.13; a.flinch = 1;
+    if (a.k.prop) { if (info.how !== 'blast') { this.clang(a, a.x, a.y + 1.1, a.z); if (info.by === 'p') g.hint('shield', 'Bullets ring off the gun and its shield. <b>Get round the side of it</b>: it turns slower than you run.'); } return; }
+    // boiler plate: from the front a bullet or a blade barely counts, until he has swung and is open
+    if (a.k.plate && !a.open && info.from && info.how !== 'blast') {
+      const dx = info.from[0] - a.x, dz = info.from[1] - a.z, l = Math.hypot(dx, dz) || 1;
+      if ((dx * Math.cos(a.yaw) - dz * Math.sin(a.yaw)) / l > 0.25) {
+        dmg = dmg >= 6 ? 2 : dmg >= 3 ? 1 : 0;
+        this.clang(a, a.x + (dx / l) * 0.45, a.y + (a.k.h || 1.8) * 0.62 * (a.k.scale || 1), a.z + (dz / l) * 0.45);
+        if (info.by === 'p') g.hint('plate', 'Boiler plate. From the front your bullets ring off him. <b>Leave the ring, let him swing</b>, and shoot while he gets his breath.');
+        if (!a.alert && a.team === 1) this.alert(a, [g.p.x, g.p.z]);
+        if (dmg <= 0) return;
+      }
+    }
+    if (a.k.ai === 'sapper') a.plantT = 0; // he drops what he was doing
+    a.hp -= dmg; a.hitT = 0.16; a.flinch = 1;
+    if (info.from) {
+      // the body rocks the way the blow was going; if this one kills, that is the way it falls
+      const hx = a.x - info.from[0], hz = a.z - info.from[1], hl = Math.hypot(hx, hz) || 1;
+      a.fall = [hx / hl, hz / hl];
+      if (a.rig) a.rig.kick(hx, hz, info.how === 'blast' ? 1.5 : 0.6 + Math.min(0.7, dmg * 0.13));
+    }
     g.float(a.x, a.y + (a.k.h || 1.8) + 0.3, a.z, '-' + dmg, a.team === 1 ? [1, 0.85, 0.35] : RED);
     for (let i = 0; i < 5; i++) g.particles.emit(a.k.ai === 'beast' || a.team !== 1 ? KIND.blood : KIND.blood, a.x, a.y + (a.k.h || 1.7) * 0.6, a.z, (Math.random() - 0.5) * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 4, 0.5 + Math.random() * 0.4, 1);
     if (a.team === 1 && !a.alert) this.alert(a, [g.p.x, g.p.z]);
@@ -185,7 +232,8 @@ export class Combat {
   }
   kill(a, info) {
     const g = this.g;
-    a.dead = 1; a.deadT = 0; a.hp = 0; a.tok = 0; a.mtok = 0;
+    a.dead = 1; a.deadT = 0; a.hp = 0; a.tok = 0; a.mtok = 0; a.open = 0;
+    if (a.job && !a.job.done) a.job.taken = 0; // somebody else can have his charge
     g.sfx('die');
     if (a.team === 1) {
       const d = a.k.drop || {};
@@ -233,7 +281,11 @@ export class Combat {
     this.lines.length = 0;
     for (const a of this.actors) {
       if (a.dead) { this.dying(a, dt); if (a.tr) this.streak(a); continue; }
+      if (a.k.prop) { if (a.hitT > 0) a.hitT -= dt; this.place(a); a.ent.hit = a.hitT > 0 ? 1 : 0; continue; }
       if (a.hitT > 0) a.hitT -= dt;
+      // (what was just taken off him shows pale for a beat, then drains away)
+      if (a.hpShow === undefined || a.hpShow < a.hp) a.hpShow = a.hp;
+      else if (a.hpShow > a.hp && a.hitT <= 0) a.hpShow = Math.max(a.hp, a.hpShow - dt * a.max * 1.6);
       if (a.bang > 0) a.bang -= dt;
       a.flinch = Math.max(0, (a.flinch || 0) - dt * 5);
       a.recoil = Math.max(0, (a.recoil || 0) - dt * 6);
@@ -285,16 +337,26 @@ export class Combat {
         if (s.fly <= 0) { P.trails.end(s.tr); g.sfx('thud', Math.hypot(s.x - p.x, s.z - p.z)); }
         continue;
       }
+      if (s.slam && s.src.dead) { s.done = 1; continue; } // he never got to bring it down
       s.fuse -= dt;
-      if (Math.random() < dt * 30) P.emit(KIND.spark, s.x, s.y + 0.3, s.z, (Math.random() - 0.5) * 3, 2 + Math.random() * 2, (Math.random() - 0.5) * 3, 0.3, 0.8);
+      if (!s.slam && Math.random() < dt * 30) P.emit(KIND.spark, s.x, s.y + 0.3, s.z, (Math.random() - 0.5) * 3, 2 + Math.random() * 2, (Math.random() - 0.5) * 3, 0.3, 0.8);
       if (s.fuse <= 0) {
         const wasIn = Math.hypot(p.x - s.x, p.z - s.z) < s.r;
         s.done = 1;
-        this.explode(s.x, s.z, { r: s.r, dmg: s.keg ? 6 : 5, by: s.by });
+        if (s.slam) this.slam(s); else this.explode(s.x, s.z, { r: s.r, dmg: s.keg ? 6 : 5, by: s.by });
         if (s.marked && !wasIn) g.dodged();
       } else if (s.by !== 'p' && Math.hypot(p.x - s.x, p.z - s.z) < s.r) s.marked = 1;
     }
     this.sticks = this.sticks.filter((s) => !s.done);
+
+    // set charges: walk onto one and the fuse is pulled; leave it and the wall takes it
+    for (const c of this.charges) {
+      c.fuse -= dt;
+      if (Math.random() < dt * 26) P.emit(KIND.spark, c.x, c.y + 0.45, c.z, (Math.random() - 0.5) * 3, 2 + Math.random() * 2.5, (Math.random() - 0.5) * 3, 0.3, 0.8);
+      if (!p.dead && Math.hypot(p.x - c.x, p.z - c.z) < 1.6) { c.done = 1; g.pullFuse(c); }
+      else if (c.fuse <= 0) { c.done = 1; this.blown++; this.explode(c.x, c.z, { r: 6.5, dmg: 7 }); if (g.onBlown) g.onBlown(this.blown); }
+    }
+    this.charges = this.charges.filter((c) => !c.done);
 
     // what they dropped
     for (const k of this.pickups) {
@@ -309,15 +371,21 @@ export class Combat {
   dying(a, dt) {
     a.deadT += dt;
     a.ent.hit = Math.max(0, 0.6 - a.deadT * 3);
-    const fall = Math.min(1, a.deadT / 0.38);
-    if (a.k.mounted || a.k.ai === 'beast') this.place(a, fall * 0.5);
-    else {
-      const m = a.ent.model, s = a.k.scale || 1;
-      m4.rotation(m, 0, 1, 0, a.yaw);
-      m4.rotation(_r, 0, 0, 1, -fall * fall * 1.5);
-      m4.mul(m, m, _r);
+    if (a.k.mounted || a.k.ai === 'beast') {
+      // over onto its side, away from what hit it, with its legs folding under
+      const f = a.fall, side = f ? Math.sign(f[0] * Math.sin(a.yaw) + f[1] * Math.cos(a.yaw)) || 1 : 1;
+      if (a.rig) { poseHorse(a.ent.bones, { yaw: a.yaw, time: this.g.engine.time, pace: a.k.speed, dead: a.deadT + 0.001 }, a.rig, dt); a.ent.drag = a.rig.drag.out; }
+      this.place(a, (fallAngle(a.deadT, 0.36) / 1.5) * 1.02 * side);
+      a.ent.model[13] += 0.05;
+    } else {
+      // down the way the shot was going (or on his back, if nothing says), limbs gone slack
+      const m = a.ent.model, s = a.k.scale || 1, f = a.fall;
+      if (a.rig) posePerson(a.ent.bones, { yaw: a.yaw, time: this.g.engine.time, seed: a.seed, dead: a.deadT + 0.001 }, a.rig, dt);
+      fallModel(m, a.yaw, a.deadT, f ? f[0] : -Math.cos(a.yaw), f ? f[1] : Math.sin(a.yaw), 0.4);
       for (let i = 0; i < 11; i++) if (i !== 3 && i !== 7) m[i] *= s;
-      m[12] = a.x; m[13] = a.y + 0.05; m[14] = a.z;
+      // (carried a step by the blow, and settling into the ground it lies on)
+      const sl = f ? 0.55 * (1 - Math.exp(-a.deadT * 5)) : 0;
+      m[12] = a.x + (f ? f[0] * sl : 0); m[13] = a.y + 0.05; m[14] = a.z + (f ? f[1] * sl : 0);
     }
     a.ent.dis = clamp((a.deadT - 0.45) / 1.25, 0, 1);
     if (a.deadT > 1.75) { a.gone = 1; if (!a.keep) this.release(a.ent); else a.ent.hidden = true; }
@@ -336,16 +404,27 @@ export class Combat {
     if (a.yawWant !== undefined) a.yaw += angDiff(a.yawWant, a.yaw) * Math.min(1, dt * (a.k.mounted ? 3.2 : 11));
     const sp = Math.hypot(a.vx, a.vz);
     if (a.k.mounted || a.k.ai === 'beast') {
-      a.phase = (a.phase + dt * (0.9 + sp * (a.k.mounted ? 0.125 : 0.2))) % 1;
-      poseHorse(a.ent.bones, a.phase, clamp(sp / (a.k.speed * 0.75), 0, 1), time + a.seed);
+      // a coyote gathers itself before it springs, and goes through the air stretched out
+      const beast = !a.k.mounted, rig = a.rig || (a.rig = new HorseRig(a.seed, { drag: beast ? 0.1 : 0.05 }));
+      const t = a.alert && a.k.mounted ? this.targetOf(a) : null;
+      poseHorse(a.ent.bones, { vx: a.vx, vz: a.vz, yaw: a.yaw, time, pace: a.k.speed * (beast ? 0.95 : 1.05), quick: beast ? 1.3 : 1,
+        leap: beast && a.state === 'lunge', crouch: beast && a.state === 'wind', look: t ? angDiff(Math.atan2(-(t.z - a.z), t.x - a.x), a.yaw) : undefined }, rig, dt);
+      a.phase = rig.phase;
+      a.ent.drag = rig.drag.out;
       this.place(a);
-      if (a.state === 'wind') a.ent.model[13] -= 0.12;
     } else {
-      a.phase = (a.phase + dt * (1.1 + sp * 0.13)) % 1;
-      posePerson(a.ent.bones, { phase: a.phase, gait: a.gait, time, seed: a.seed, gesture: a.gesture, act: a.act, recoil: a.recoil, flinch: a.flinch });
+      const rig = a.rig || (a.rig = new Rig(a.seed));
+      // once he knows you are there, his head is on whoever he means to hurt
+      const t = a.alert ? this.targetOf(a) : null;
+      const look = t ? angDiff(Math.atan2(-(t.z - a.z), t.x - a.x), a.yaw) : undefined;
+      posePerson(a.ent.bones, { vx: a.vx, vz: a.vz, yaw: a.yaw, time, seed: a.seed, gesture: a.gesture, act: a.act, recoil: a.recoil, flinch: a.flinch, look,
+        crouch: a.k.ai === 'sapper' && a.plantT > 0 ? 1 : 0, stiff: a.k.plate ? 1 : 0 }, rig, dt);
+      a.phase = rig.phase;
+      a.ent.drag = rig.drag.out;
+      if (rig.step) { g.footfall(a, a.yaw, rig.step, sp); rig.step = 0; }
       this.place(a);
     }
-    a.ent.hit = a.hitT > 0 ? 1 : 0;
+    a.ent.hit = clamp(a.hitT / 0.16, 0, 1); // the flash fades out
   }
 
   // Speed drawn behind them: a coyote's spring, a rider's charge.
@@ -370,7 +449,7 @@ export class Combat {
     if (a.team === 1) {
       if (!g.p.dead) { best = g.p; bd = Math.hypot(a.x - g.p.x, a.z - g.p.z); }
       for (const o of this.actors) if (!o.dead && o.team === 0) { const d = Math.hypot(a.x - o.x, a.z - o.z); if (d < bd * 0.8) { bd = d; best = o; } }
-    } else for (const o of this.actors) if (!o.dead && o.team === 1) { const d = Math.hypot(a.x - o.x, a.z - o.z); if (d < bd) { bd = d; best = o; } }
+    } else for (const o of this.actors) if (!o.dead && o.team === 1) { const d = Math.hypot(a.x - o.x, a.z - o.z) * (o.job ? 0.45 : 1); if (d < bd) { bd = d; best = o; } } // (your friends know a powder man at work matters most)
     return best;
   }
   sense(a, dt) {
@@ -619,6 +698,167 @@ export class Combat {
     else { a.burst = a.p2 ? 4 : 3; a.burstT = 0.25; a.cd = a.p2 ? 1.3 : 2.0; }
   }
 
+  // ------------------------------------------------------------------ the company's men
+  prop() {}
+  inCone(a, t) {
+    const dx = t.x - a.x, dz = t.z - a.z;
+    return Math.hypot(dx, dz) < REACH && Math.abs(angDiff(Math.atan2(dz, dx), a.fanA)) < CONE + 0.05;
+  }
+  // A scattergun man has to get close. He shows you the cone before he fills it, and after two
+  // barrels he is a man holding a stick.
+  scatter(a, dt) {
+    const g = this.g, t = a.tgt;
+    if (a.levelT > 0) {
+      a.levelT -= dt; this.still(a); a.gesture = 'long'; a.yawWant = -a.fanA;
+      const mx = a.x + Math.cos(a.fanA) * 0.7, my = a.y + 1.35, mz = a.z + Math.sin(a.fanA) * 0.7;
+      for (let i = -2; i <= 2; i++) this.lines.push({ x: mx, y: my, z: mz, dir: [Math.cos(a.fanA + (i * CONE) / 2), 0, Math.sin(a.fanA + (i * CONE) / 2)], len: REACH, lock: 1 - a.levelT / a.levelFull, k: 'aim' });
+      if (t && this.inCone(a, t)) a.fanMark = 1;
+      if (a.levelT <= 0) this.blast(a, t, mx, my, mz);
+      return;
+    }
+    if (!this.shooter(a, dt, { far: 7, near: 3.5, gesture: 'long' })) return;
+    a.cd -= dt;
+    if (a.cd <= 0 && a.d < 8.5 && this.take(a)) { a.levelT = a.levelFull = 0.62 * this.tune().tele; a.fanA = Math.atan2(t.z - a.z, t.x - a.x); a.fanMark = 0; a.bang = 0.4; g.sfx('cock', a.d); }
+  }
+  blast(a, t, mx, my, mz) {
+    const g = this.g, P = g.particles, c = Math.cos(a.fanA), s = Math.sin(a.fanA);
+    for (let i = 0; i < 7; i++) {
+      const ang = a.fanA + (Math.random() - 0.5) * 2 * CONE, dir = [Math.cos(ang), (Math.random() - 0.5) * 0.07, Math.sin(ang)];
+      const h = this.rayHit([mx, my, mz], dir, REACH, 1), end = Math.min(h.t, REACH);
+      if (h.keg) this.popKeg(h.keg, null);
+      P.trails.line(TRAIL.foeShot, mx, my, mz, mx + dir[0] * end, my + dir[1] * end, mz + dir[2] * end, end / 200, { scale: 0.8 });
+    }
+    for (let i = 0; i < 6; i++) P.emit(KIND.muzzle, mx, my, mz, c * (4 + i * 4), 0.6, s * (4 + i * 4), 0.06 + i * 0.014, 1.3);
+    P.trails.burst(TRAIL.spoke, mx, my, mz, 9, 1.3);
+    P.emit(KIND.smoke, mx + c * 0.5, my, mz + s * 0.5, c * 1.5, 0.6, s * 1.5, 1.6 + Math.random(), 0.8);
+    g.flash(mx, my, mz, 22, [3.6, 2.2, 0.9], 0.08);
+    g.sfx('boom2', a.d);
+    a.recoil = 1;
+    if (t && this.inCone(a, t) && this.open(mx, my, mz, t.x, t.y + 1.2, t.z)) {
+      const d = Math.hypot(t.x - a.x, t.z - a.z), dmg = d < 4.5 ? 5 : d < 7 ? 3 : 2;
+      if (t === g.p) { if (!g.hitPlayer(dmg, a)) g.dodged('roll'); } else this.damage(t, Math.min(dmg, 3), {});
+    } else if (t === g.p && a.fanMark) g.dodged();
+    this.yieldTok(a);
+    a.shells = (a.shells || 0) + 1; a.cd = 1.0 + Math.random() * 0.5;
+    if (a.shells >= 2) { a.shells = 0; a.reloadT = 2.6; g.float(a.x, a.y + 2.2, a.z, 'reload', [0.7, 0.66, 0.58]); }
+  }
+  // The Gatling: one man turning a crank behind an iron shield. The gun shows its line the whole
+  // time. It turns slower than you can run round it, it spins up before it speaks, and then it
+  // has to cool.
+  crank(a, dt) {
+    const g = this.g, gun = a.gun, t = a.tgt, P = g.particles;
+    if (!gun) return this.gun(a, dt);
+    const c = Math.cos(gun.yaw), s = Math.sin(gun.yaw);
+    a.x = gun.x - c * 1.25; a.z = gun.z + s * 1.25; this.still(a); a.yawWant = gun.yaw; a.gesture = 'aim2';
+    if (!t || !a.alert) { a.gs = 'track'; return; }
+    const d = Math.hypot(t.x - gun.x, t.z - gun.z) || 1, off = angDiff(Math.atan2(-(t.z - gun.z), t.x - gun.x), gun.yaw);
+    const turn = (rate) => { gun.yaw += clamp(off, -rate * dt, rate * dt); if (Math.abs(off) > 0.06) a.gaitWant = 0.5; };
+    const mx = gun.x + c * 1.5, my = gun.y + 1.05, mz = gun.z - s * 1.5, dy = clamp((t.y + 1.1 - my) / d, -0.2, 0.2), dl = Math.hypot(1, dy), dir = [c / dl, dy / dl, -s / dl];
+    const line = (lock) => { const h = this.rayHit([mx, my, mz], dir, 70, 1); this.lines.push({ x: mx, y: my, z: mz, dir, len: Math.min(h.wall ? h.t : 70, d + 22), lock, k: 'aim' }); };
+    a.t -= dt;
+    if (a.gs === 'spin') {
+      turn(0.5); line(1 - a.t / a.spinT);
+      if (a.t <= 0) { a.gs = 'fire'; a.t = 2.3; a.rof = 0; }
+    } else if (a.gs === 'fire') {
+      turn(0.42); line(1);
+      a.rof -= dt;
+      if (a.rof <= 0) { a.rof = 0.1; gun.hitT = 0.03; this.bullet(a, mx + dir[0] * 30, my + dir[1] * 30, mz + dir[2] * 30, { from: [mx, my, mz], err: 0.03, speed: 40, dmg: 2 }); }
+      if (a.t <= 0) { a.gs = 'cool'; a.t = 2.1; this.yieldTok(a); g.float(gun.x, gun.y + 2.1, gun.z, 'cooling', [0.7, 0.66, 0.58]); }
+    } else if (a.gs === 'cool') {
+      a.gesture = 'reload'; turn(0.25);
+      if (Math.random() < dt * 12) P.emit(KIND.smoke, mx, my, mz, c * 0.5, 0.8, -s * 0.5, 1.2 + Math.random(), 0.4);
+      if (a.t <= 0) a.gs = 'track';
+    } else {
+      a.gs = 'track';
+      turn(0.95);
+      if (a.see) { line(0); if (Math.abs(off) < 0.09 && d < 62 && this.take(a)) { a.gs = 'spin'; a.t = a.spinT = 0.8 * this.tune().tele; a.bang = 0.5; g.sfx('cock', d); } }
+    }
+  }
+  // A spike driver: boiler plate on one arm, a maul in the other hand. He shows you a ring before
+  // the maul comes down, or a lane before he runs it. Either way he is winded after, and open.
+  driver(a, dt) {
+    const g = this.g, t = a.tgt, T = this.tune(), boss = a.k.boss;
+    if (!t || !a.alert) return this.idle(a, dt);
+    const dx = t.x - a.x, dz = t.z - a.z, d = Math.hypot(dx, dz) || 1;
+    a.t -= dt;
+    const wind = (sec) => { a.state = 'winded'; a.t = sec; a.open = 1; this.yieldTok(a); g.float(a.x, a.y + (a.k.h || 1.9) * (a.k.scale || 1) + 0.5, a.z, 'winded', [0.6, 1, 0.6]); };
+    if (a.state === 'raise') {
+      this.still(a); a.gesture = 'slash'; a.act = clamp(1 - a.t / a.windT, 0, 1) * 0.55;
+      if (a.t <= 0) wind(boss ? (a.p2 ? 1.25 : 1.6) : 1.9);
+    } else if (a.state === 'winded') {
+      this.still(a); a.gesture = 'reload'; a.flinch = Math.max(a.flinch, 0.5);
+      if (a.t <= 0) { a.state = 'chase'; a.open = 0; a.farT = 0; }
+    } else if (a.state === 'mark') {
+      this.still(a); this.face(a, a.x + a.lane[0], a.z + a.lane[1]);
+      this.lines.push({ x: a.x, y: a.y + 0.2, z: a.z, dir: [a.lane[0], 0, a.lane[1]], len: a.lane[2], lock: 1 - a.t / a.markT, k: 'lane' });
+      if (a.t <= 0) { a.state = 'charge'; a.t = a.lane[2] / 12.5; a.hitOnce = 0; g.sfx('hooves', d); }
+    } else if (a.state === 'charge') {
+      this.go(a, a.lane[0], a.lane[1], 12.5, dt);
+      this.lines.push({ x: a.x, y: a.y + 0.2, z: a.z, dir: [a.lane[0], 0, a.lane[1]], len: Math.max(0, a.t * 12.5), lock: 1, k: 'lane' });
+      if (Math.random() < dt * 22) g.particles.emit(KIND.dust, a.x, a.y + 0.2, a.z, (Math.random() - 0.5) * 2, 1 + Math.random(), (Math.random() - 0.5) * 2, 1.1, 1.1);
+      if (!a.hitOnce && d < 1.6) { a.hitOnce = 1; if (t === g.p) { if (!g.hitPlayer(4, a)) g.dodged(); } else this.damage(t, 3, {}); }
+      if (a.t <= 0) { if (!a.hitOnce && t === g.p) g.dodged(); wind(boss ? 1.0 : 1.4); }
+    } else {
+      a.state = 'chase';
+      a.farT = d > 7.5 && a.see ? (a.farT || 0) + dt : 0;
+      if (d < (boss ? 4.8 : 4.3) && a.see && this.take(a, 'mtok')) {
+        // the maul goes up: the ring is where it will come down
+        const k = Math.min(d, 2.2) / d, x = a.x + dx * k, z = a.z + dz * k;
+        a.state = 'raise'; a.t = a.windT = (boss ? 0.85 : 0.95) * T.tele; a.bang = 0.5;
+        this.face(a, t.x, t.z);
+        this.sticks.push({ slam: 1, src: a, x, z, y: g.land.heightAt(x, z), fuse: a.t, fly: 0, r: boss ? 3.7 : 3.1, by: null });
+        g.sfx('swish', d);
+      } else if (a.farT > (boss ? 1.6 : 2.4) && d < 26 && this.take(a)) {
+        a.lane = [dx / d, dz / d, Math.min(d + 6, 22)];
+        a.state = 'mark'; a.t = a.markT = 0.7 * T.tele; a.bang = a.markT; a.farT = 0; g.sfx('snarl', d);
+      } else if (a.see || !a.seen) this.go(a, dx, dz, a.k.speed, dt);
+      else this.go(a, a.seen[0] - a.x, a.seen[1] - a.z, a.k.speed, dt);
+    }
+  }
+  slam(s) {
+    const g = this.g, P = g.particles, p = g.p;
+    for (let i = 0; i < 30; i++) { const a = (i / 30) * TAU; P.emit(KIND.dust, s.x + Math.cos(a) * 0.6, s.y + 0.2, s.z + Math.sin(a) * 0.6, Math.cos(a) * (5 + Math.random() * 5), 0.6 + Math.random() * 1.5, Math.sin(a) * (5 + Math.random() * 5), 0.8 + Math.random() * 0.5, 1.3); }
+    for (let i = 0; i < 14; i++) P.emit(KIND.chips, s.x, s.y + 0.2, s.z, (Math.random() - 0.5) * 11, 3 + Math.random() * 6, (Math.random() - 0.5) * 11, 0.7 + Math.random() * 0.6, 1.1);
+    P.trails.burst(TRAIL.impact, s.x, s.y + 0.3, s.z, 9, 1.5, { inner: 0.3, dur: 0.06 });
+    g.shake(Math.max(0.2, 1.0 - Math.hypot(s.x - p.x, s.z - p.z) * 0.05));
+    g.sfx('boom2', Math.hypot(s.x - p.x, s.z - p.z));
+    if (Math.hypot(p.x - s.x, p.z - s.z) < s.r) g.hitPlayer(s.src.k.boss ? 6 : 5, s.src, null, true);
+    for (const o of this.actors) if (!o.dead && o.team === 0 && Math.hypot(o.x - s.x, o.z - s.z) < s.r) this.damage(o, 4, {});
+  }
+  // A powder man has a job before he has a quarrel: a charge to set at the foot of the wall.
+  // Hit him while he kneels and he starts again. Once it is lit, the fuse is yours to pull.
+  sapper(a, dt) {
+    const g = this.g;
+    if (!a.alert && !this.hot) return this.idle(a, dt);
+    if (!a.job || a.job.done) { a.job = this.sites.find((s) => !s.done && !s.taken) || null; if (a.job) a.job.taken = 1; }
+    const j = a.job;
+    if (!j) return this.dyn(a, dt);
+    const dx = j.x - a.x, dz = j.z - a.z, d = Math.hypot(dx, dz);
+    if (d > 1.1) { a.plantT = 0; return this.go(a, dx, dz, a.k.speed, dt); }
+    this.still(a); a.gesture = 'work'; a.plantT = (a.plantT || 0) + dt;
+    if (a.plantT >= PLANT) {
+      const F = FUSE * this.tune().tele;
+      j.done = 1; a.job = null; a.plantT = 0;
+      this.charges.push({ x: j.x, z: j.z, y: g.land.heightAt(j.x, j.z), fuse: F, full: F });
+      g.sfx('fuse', Math.hypot(j.x - g.p.x, j.z - g.p.z));
+      if (g.onCharge) g.onCharge(j);
+    }
+  }
+  // Foreman Gannet drove spikes before he gave orders: the same maul, the same plate, more of
+  // both, and dynamite for anyone who keeps their distance.
+  gannet(a, dt) {
+    const g = this.g, t = a.tgt;
+    if (!a.p2 && a.hp <= a.max * 0.5) { a.p2 = 1; g.bossPhase(a); }
+    if (a.throwT > 0) {
+      a.throwT -= dt; this.still(a); a.gesture = 'throw'; a.act = clamp(1 - a.throwT / 0.5, 0, 1);
+      if (a.throwT <= 0 && t) { this.throwStick(a, t.x + (t.vx || 0) * 0.4, t.z + (t.vz || 0) * 0.4, null); if (a.p2) this.throwStick(a, t.x + (Math.random() - 0.5) * 10, t.z + (Math.random() - 0.5) * 10, null); }
+      return;
+    }
+    a.dynCd = (a.dynCd ?? 3) - dt;
+    if (t && a.alert && a.state === 'chase' && a.dynCd <= 0 && a.d > 8 && a.d < 24 && a.see) { a.throwT = 0.5; a.dynCd = a.p2 ? 4.2 : 6.5; a.bang = 0.5; return; }
+    this.driver(a, dt);
+  }
+
   // the last name your deeds earned you (they took the one you had)
   title() {
     const perks = this.g.S && this.g.S.perks;
@@ -641,8 +881,21 @@ export class Combat {
         else text.glyph(L.lock > 0 ? '=' : ':', x, y, z, Math.max(0.3, far(x, y, z) * 0.016), col, { emis: L.lock > 0 ? 1.6 : 0.7 + 0.3 * Math.sin(time * 9 + s) });
       }
     }
+    for (const c of this.charges) {
+      const d = far(c.x, c.y, c.z), hot = c.fuse < 4 && blink, sz = clamp(d * 0.05, 0.9, 7);
+      text.line('[%]', c.x, c.y + 0.45, c.z, Math.max(0.5, d * 0.022), HOT, { emis: 1.3 });
+      text.line(String(Math.ceil(c.fuse)), c.x, c.y + 1.5 + sz * 0.55, c.z, sz, hot ? PALE : HOT, { emis: 1.7, pull: 2 });
+      for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU - time * 1.4; text.planar('*', [c.x + Math.cos(a) * 1.5, c.y + 0.12, c.z + Math.sin(a) * 1.5], [0, 1, 0], 0.7, hot ? PALE : HOT, 1.2, false); }
+    }
     for (const s of this.sticks) {
       if (s.keg) continue;
+      if (s.slam) {
+        // where the maul will land: a ring that closes as it comes down
+        const hot = s.fuse < 0.35 && blink, n = 22;
+        for (let i = 0; i < n; i++) { const a = (i / n) * TAU + time * 0.8, rx = s.x + Math.cos(a) * s.r, rz = s.z + Math.sin(a) * s.r; text.planar(i % 2 ? '!' : 'v', [rx, g.land.heightAt(rx, rz) + 0.12, rz], [0, 1, 0], 0.9, hot ? PALE : RED, 1.2, false); }
+        text.planar('X', [s.x, s.y + 0.12, s.z], [0, 1, 0], 1.5, hot ? PALE : RED, 1.3, false);
+        continue;
+      }
       const [x, y, z] = this.stickAt(s);
       text.glyph('!', x, y, z, Math.max(0.6, far(x, y, z) * 0.03), HOT, { emis: 1.5 });
       const left = Math.max(0, s.fuse + Math.max(0, s.fly)), hot = left < 0.5 && blink;
@@ -675,20 +928,26 @@ export class Combat {
       text.line(name, p.x, top, p.z, clamp(d * 0.015, 0.2, 0.5), [0.62, 0.56, 0.44], { pull: 1 });
     }
     const tg = g.target;
+    if (!tg) this.markOf = null;
     for (const a of this.actors) {
-      if (a.dead) continue;
+      if (a.dead || a.k.prop) continue;
       const top = a.y + (a.k.h || 1.85) * (a.k.scale && !a.k.h ? a.k.scale : 1) + 0.35, d = far(a.x, top, a.z), sz = clamp(d * 0.02, 0.24, 0.8);
       if (a.bang > 0) text.glyph('!', a.x, top + sz * 1.6, a.z, sz * 2.2, RED, { emis: 1.5 });
       if (a.team === 1 && (a.hp < a.max || a === tg) && !a.k.boss && d < 70) {
-        const n = Math.min(8, a.max), f = Math.ceil((a.hp / a.max) * n);
+        const n = Math.min(8, a.max), f = Math.ceil((a.hp / a.max) * n), gh = Math.max(f, Math.min(n, Math.ceil(((a.hpShow ?? a.hp) / a.max) * n)));
         text.line('#'.repeat(f) + ' '.repeat(n - f), a.x, top, a.z, sz, [1, 0.35, 0.25], { emis: 0.3 });
-        text.line(' '.repeat(f) + '-'.repeat(n - f), a.x, top, a.z, sz, [0.4, 0.3, 0.26], {});
+        if (gh > f) text.line(' '.repeat(f) + '#'.repeat(gh - f) + ' '.repeat(n - gh), a.x, top, a.z, sz, PALE, { emis: 1.2 });
+        text.line(' '.repeat(gh) + '-'.repeat(n - gh), a.x, top, a.z, sz, [0.4, 0.3, 0.26], {});
       }
       if (a.team === 0 && d < 40) text.line(a.name || 'deputy', a.x, top, a.z, sz, BLUE, {});
       if (a === tg) {
-        const tall = a.k.h || 1.8 * (a.k.scale || 1), w = a.k.mounted ? 1.7 : a.k.ai === 'beast' ? 1.0 : 0.8 * (a.k.scale || 1), cy = a.y + tall * 0.5, bs = clamp(d * 0.04, tall * 0.7, tall * 1.5);
-        text.glyph('[', a.x - cam.right[0] * w, cy, a.z - cam.right[2] * w, bs, PALE, { emis: 0.28 });
-        text.glyph(']', a.x + cam.right[0] * w, cy, a.z + cam.right[2] * w, bs, PALE, { emis: 0.28 });
+        // the mark closes in on whoever you choose, and opens a little each time you hit him
+        if (this.markOf !== a) { this.markOf = a; this.markAt = time; }
+        const open = 1 + 1.1 * Math.exp(-(time - this.markAt) * 13) + 0.35 * clamp(a.hitT / 0.16, 0, 1);
+        const tall = a.k.h || 1.8 * (a.k.scale || 1), w = (a.k.mounted ? 1.7 : a.k.ai === 'beast' ? 1.0 : 0.8 * (a.k.scale || 1)) * open, cy = a.y + tall * 0.5, bs = clamp(d * 0.04, tall * 0.7, tall * 1.5);
+        const em = 0.28 + 1.4 * Math.exp(-(time - this.markAt) * 9);
+        text.glyph('[', a.x - cam.right[0] * w, cy, a.z - cam.right[2] * w, bs, PALE, { emis: em });
+        text.glyph(']', a.x + cam.right[0] * w, cy, a.z + cam.right[2] * w, bs, PALE, { emis: em });
       }
     }
   }

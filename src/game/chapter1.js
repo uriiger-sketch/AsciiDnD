@@ -1,5 +1,6 @@
 // Chapter one: LEFT FOR DEAD. Seventeen stages, seven fights, and the people between them.
 // Each fight has its own hour and sky; a stage is also a checkpoint.
+// Chapter two (chapter2.js) carries on from stage 17 and borrows this one's cast and town.
 
 import { PLACES, SPOT } from '../world/world.js';
 import { KIND } from '../engine/particles.js';
@@ -143,7 +144,7 @@ export function chapter1(g) {
     async marisol() {
       const s = S(), f = F();
       const k = await g.choose('marisol', s.stage < 3 ? 'You look like the desert chewed you and thought better of it.' : 'Sit. Nobody shoots anybody in here before noon.', [{ label: 'WHAT DO YOU KNOW', key: 'tip' }, item('BEANS AND COFFEE', 2, 'eat', '+5 health'), { label: 'go', key: 'no', free: true }]);
-      if (k === 'tip') { await g.say('marisol', TIPS[(f.tip = ((f.tip || 0) % TIPS.length) + 1) - 1]); }
+      if (k === 'tip') { const T = (api.tips && api.tips()) || TIPS; await g.say('marisol', T[(f.tip = ((f.tip || 0) % T.length) + 1) - 1]); }
       else if (k === 'eat') { s.money -= 2; g.p.hp = Math.min(g.p.max, g.p.hp + 5); g.sfx('use'); g.toast('+5 health'); }
     },
     async hollis() {
@@ -279,6 +280,16 @@ export function chapter1(g) {
   api.onStage = (n) => setup(n, false);
   api.leave = () => { ruin(); dismiss(); };
   api.hideDot = () => false;
+  api.ruin = ruin; api.dismiss = dismiss;
+  api.kick = () => 'Chapter one: left for dead';
+  api.title = () => 'LEFT FOR DEAD';
+  // the trail so far, for the ledger: [{ text, done }]
+  const TRAIL = [[3, "Run the coyotes off Ezra's mail."], [7, 'Clear the corral for Odalys Vane.'], [9, "Four of Crowe's men, outside the saloon."], [12, "Crowe's camp, by night."], [13, 'The riders at the ford.'], [15, 'The herd at the falls.'], [17, 'Sundown, at sundown.']];
+  api.journal = () => {
+    const out = [], st = g.S.stage;
+    for (const [until, text] of TRAIL) { out.push({ text, done: st >= until }); if (st < until) break; }
+    return out;
+  };
 
   const left = () => C.alive('f');
   const hunt = (text, at) => {
@@ -319,7 +330,8 @@ export function chapter1(g) {
     await g.say('pike', k === 'a' ? 'Then you will want a new one. This town owes you a few to choose from.' : "Nobody shot Silas Crowe. I'll put that on the telegraph and let them puzzle at it.");
     const names = DEEDS.filter((d) => s.perks[d.id]).map((d) => d.name);
     dismiss();
-    await g.ui.card({ kick: 'Chapter one, complete', title: 'LEFT FOR DEAD', lines: `${st.kills} killed. ${st.shots ? Math.round((st.hits / st.shots) * 100) : 0}% of your shots found something. You died ${st.deaths} time${st.deaths === 1 ? '' : 's'} and got up again.\n${names.length ? 'They call you: ' + names.join(', ') + '.' : 'Nobody calls you anything yet.'}\n\nChapter two, THE MESA, is still to be written.`, buttons: ['RIDE ON'] });
+    await g.ui.card({ kick: 'Chapter one, complete', title: 'LEFT FOR DEAD', lines: `${st.kills} killed. ${st.shots ? Math.round((st.hits / st.shots) * 100) : 0}% of your shots found something. You died ${st.deaths} time${st.deaths === 1 ? '' : 's'} and got up again.\n${names.length ? 'They call you: ' + names.join(', ') + '.' : 'Nobody calls you anything yet.'}\n\nNext: chapter two, THE MESA.`, buttons: ['RIDE ON'] });
+    if (api.after) await api.after(); // the next chapter, if there is one, starts here
   }
 
   api.update = (dt) => {
@@ -359,12 +371,16 @@ export function chapter1(g) {
         }
         break;
     }
-    // coyotes in the open country, once you can shoot back
+    api.wild(dt);
+  };
+  // coyotes in the open country, once you can shoot back
+  api.wild = (dt) => {
+    const p = g.p, st = g.S.stage;
     if (st >= 7 && st !== 16 && !C.hot && Math.hypot(p.x, p.z) > 150 && Math.hypot(p.vx, p.vz) > 3) {
       wildT -= dt;
       if (wildT <= 0) {
         wildT = 38 + Math.random() * 40;
-        const ob = api.objective();
+        const ob = g.chapter.objective();
         if (!C.alive('wild') && !(ob.at && Math.hypot(ob.at[0] - p.x, ob.at[1] - p.z) < 130)) {
           const a = Math.atan2(p.vz, p.vx) + (Math.random() - 0.5) * 1.6, n = 2 + (Math.random() < 0.4 ? 1 : 0);
           for (let i = 0; i < n; i++) C.spawn('coyote', p.x + Math.cos(a) * 52 + i * 3, p.z + Math.sin(a) * 52 - i * 2, { group: 'wild' });

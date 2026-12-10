@@ -26,6 +26,9 @@
   button:hover { border-color: var(--ink); }
   button:focus-visible, input:focus-visible { outline: 1px solid var(--ember); outline-offset: 2px; }
   button[aria-pressed="true"] { color: var(--night); background: var(--ink); border-color: var(--ink); }
+  /* the button a key or a gamepad has walked to */
+  button.nav { border-color: var(--ember); outline: 1px solid var(--ember); outline-offset: 2px; box-shadow: 0 0 14px rgba(255, 154, 61, 0.35); color: var(--ink); }
+  body.playing #view { cursor: crosshair; }
   .gut { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 
   #boot { position: fixed; inset: 0; display: grid; place-items: center; background: var(--night); text-align: center; }
@@ -54,6 +57,7 @@
   #obj { background: var(--plate); padding: 7px 10px 8px; max-width: min(74vw, 420px); pointer-events: auto; cursor: pointer; border-left: 2px solid var(--ember); min-width: 0; }
   #objGo { color: var(--ink); letter-spacing: 0.16em; font-weight: 700; margin-left: 12px; }
   #objGo:empty { display: none; }
+  #objGo[data-k]::after { content: " " attr(data-k); color: var(--faint); font-weight: 400; letter-spacing: 0.1em; font-size: 10px; }
   #objText { font-size: 12.5px; line-height: 1.45; text-wrap: pretty; }
   #objWay { display: inline-block; color: var(--ember); margin-top: 3px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; white-space: pre; }
   #gmenu { pointer-events: auto; padding: 8px 10px; }
@@ -77,10 +81,14 @@
     display: grid; place-items: center; color: var(--faint); letter-spacing: 0.16em; font-size: 10px; pointer-events: none; }
   #stickBase.on ~ #stickHint { display: none; }
   @media (pointer: fine) { #stickHint { display: none; } }
+  body[data-dev="keys"] #stickHint, body[data-dev="pad"] #stickHint { display: none; }
   #pad { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 112px);
     display: grid; grid-template-columns: 64px 86px; grid-template-rows: 40px 44px 86px; gap: 7px; touch-action: none; z-index: 2; }
   #bLoad { grid-column: 1; grid-row: 2; } #bSwap { grid-column: 2; grid-row: 2; } #bRoll { grid-column: 1; grid-row: 3; } #bFire { grid-column: 2; grid-row: 3; }
-  .btn { padding: 0; display: grid; place-items: center; letter-spacing: 0.12em; font-size: 11px; font-weight: 700; touch-action: none; background: rgba(10, 8, 12, 0.62); }
+  .btn { padding: 0; display: grid; place-items: center; align-content: center; letter-spacing: 0.12em; font-size: 11px; font-weight: 700; touch-action: none; background: rgba(10, 8, 12, 0.62); }
+  /* under each button, the key or pad button that does the same (never on glass) */
+  .btn[data-k]::after { content: attr(data-k); margin-top: 3px; font-size: 8.5px; font-weight: 400; letter-spacing: 0.14em; color: var(--dim); opacity: 0.8; }
+  .btn.hot[data-k]::after, .btn.down[data-k]::after { color: inherit; }
   .btn.off { color: var(--faint); border-style: dashed; font-weight: 400; }
   .btn.hot { color: var(--night); background: var(--ember); border-color: var(--ember); animation: blink 0.6s steps(2) infinite; }
   .btn.down { background: var(--ink); color: var(--night); }
@@ -88,6 +96,7 @@
   .btn.big.down { background: var(--ember); color: var(--night); }
   #bAct { grid-column: 1 / 3; grid-row: 1; letter-spacing: 0.24em; border-color: var(--ember); color: var(--ink); background: var(--plate); font-size: 12px; }
   #bAct::before { content: "[ "; color: var(--ember); } #bAct::after { content: " ]"; color: var(--ember); }
+  #bAct[data-k]::after { content: " ]  " attr(data-k); }
   /* the hotbar: a terminal box of numbered slots, each holding its thing drawn small in type */
   #status { position: fixed; left: 0; right: 0; bottom: 0; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); padding-top: 18px; display: flex; flex-direction: column;
     background: linear-gradient(to top, rgba(8, 7, 11, 0.92) 55%, rgba(8, 7, 11, 0)); pointer-events: none; font-size: 12px; white-space: pre; text-shadow: 0 1px 4px #000; }
@@ -116,6 +125,14 @@
   .slot i.low { color: var(--blood); }
   @media (min-width: 880px) { #pad { bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); } #stickHint { bottom: calc(env(safe-area-inset-bottom, 0px) + 70px); } }
   .dim { color: var(--faint); }
+  /* those hunting you from outside the picture: chevrons on its edge */
+  #edge { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 1; }
+  #edge i { position: absolute; left: -9px; top: -11px; width: 18px; height: 22px; display: grid; place-items: center; font: 700 17px/1 var(--mono); font-style: normal; color: var(--ember); opacity: 0.6;
+    text-shadow: 0 0 6px #000, 0 0 2px #000; will-change: transform; }
+  #edge i.off { display: none; }
+  #edge i.near { opacity: 0.95; font-size: 21px; }
+  #edge i.soon { color: #fff4dc; opacity: 1; font-size: 24px; text-shadow: 0 0 10px var(--ember), 0 0 3px #000; animation: blink 0.28s steps(2) infinite; }
+  #edge i.hit { color: var(--blood); opacity: 1; font-size: 30px; text-shadow: 0 0 12px var(--blood), 0 0 3px #000; }
 
   #game .bot { position: fixed; left: 0; right: 0; bottom: 0; }
   #dlg { display: flex; flex-direction: column; gap: 8px; cursor: pointer; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); padding-top: 26px;
@@ -125,7 +142,27 @@
   #dlgText { font-size: 15px; line-height: 1.5; min-height: 4.5em; text-wrap: pretty; white-space: pre-line; }
   #dlgMore { color: var(--faint); letter-spacing: 0.2em; text-align: right; animation: blink 1.1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0.25; } }
-  #dlgOpts { display: flex; flex-wrap: wrap; gap: 7px; }
+  /* ---- nothing on the glass just appears: panels lift into place, buttons give under the thumb ---- */
+  @keyframes lift { from { opacity: 0; transform: translateY(14px); } }
+  @keyframes settle { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
+  @keyframes veil { from { opacity: 0; } }
+  @keyframes fresh { 0% { color: #fff4dc; text-shadow: 0 0 12px var(--ember); } 100% { text-shadow: none; } }
+  #dlg:not([hidden]) { animation: lift 0.2s ease-out both; }
+  #dlgOpts .verb { animation: lift 0.22s ease-out both; }
+  #dlgOpts .verb:nth-child(2) { animation-delay: 0.035s; } #dlgOpts .verb:nth-child(3) { animation-delay: 0.07s; } #dlgOpts .verb:nth-child(4) { animation-delay: 0.105s; }
+  #dlgOpts .verb:nth-child(5) { animation-delay: 0.14s; } #dlgOpts .verb:nth-child(n+6) { animation-delay: 0.175s; }
+  #card:not([hidden]) { animation: veil 0.35s ease-out both; } #card:not([hidden]) > * { animation: settle 0.42s 0.05s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  #journal:not([hidden]) { animation: veil 0.16s ease-out both; } #journal:not([hidden]) .in { animation: settle 0.24s ease-out both; }
+  #objText.fresh { animation: fresh 1.4s ease-out both; }
+  .btn, .slot, .verb, #bAct, #objGo { transition: transform 0.09s ease-out, background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, outline-color 0.14s ease; }
+  .btn.down { transform: scale(0.93); } .btn.big.down { transform: scale(0.95); } .verb:active, #bAct:active, .slot:active { transform: scale(0.96); }
+  #hpGhost { color: #fff2d8; text-shadow: 0 0 9px var(--blood); }
+  #hpOn { transition: color 0.6s ease; } #hpOn.gain { color: #a6e8a0; transition: none; }
+  #gunAmmo { transition: color 0.3s ease; }
+  @media (prefers-reduced-motion: reduce) { #dlg:not([hidden]), #dlgOpts .verb, #card:not([hidden]), #card:not([hidden]) > *, #journal:not([hidden]), #journal:not([hidden]) .in, #objText.fresh { animation: none; } .btn, .slot, .verb, #bAct, #objGo { transition: none; } }
+  #dlgOpts { display: flex; flex-wrap: wrap; gap: 7px; counter-reset: opt; }
+  #dlgOpts .verb { counter-increment: opt; }
+  body[data-dev="keys"] #dlgOpts .verb::before { content: counter(opt) " "; color: var(--faint); font-weight: 400; letter-spacing: 0; margin-right: 5px; }
   .verb { letter-spacing: 0.16em; font-weight: 700; padding: 10px 13px; font-size: 13px; }
   .verb.free { letter-spacing: 0.06em; font-weight: 400; color: var(--dim); }
   .verb.no { color: var(--faint); border-style: dashed; }
@@ -143,6 +180,9 @@
   .wordrow i { font-style: normal; color: var(--blood); font-size: 10px; letter-spacing: 0.1em; margin-left: auto; white-space: nowrap; }
   .wordrow span { color: var(--dim); min-width: 0; }
   .rowb { display: flex; flex-wrap: wrap; gap: 8px; }
+  .qrow { display: flex; gap: 10px; align-items: baseline; color: var(--ink); line-height: 1.45; font-size: 12.5px; }
+  .qrow b { color: var(--ember); min-width: 1em; }
+  .qrow.done { color: var(--faint); } .qrow.done b { color: var(--faint); font-weight: 400; } .qrow.done span { text-decoration: line-through; text-decoration-color: rgba(111, 101, 83, 0.6); }
 
   /* ---- tour ---- */
   .slate { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
@@ -191,7 +231,7 @@
   #journal .arm { letter-spacing: 0.14em; }
   #journal .arm.no { color: var(--faint); border-style: dashed; }
   @media (prefers-reduced-motion: reduce) { .iHint { animation: none; } .iVeil, .iVeil.off { transition: none; } }
-  @media (prefers-reduced-motion: reduce) { #fade { transition: none; } .banner { animation: none; } .toast, #dlgMore, .btn.hot, #hpOn.low, .slot.hot { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #fade { transition: none; } .banner { animation: none; } .toast, #dlgMore, .btn.hot, #hpOn.low, .slot.hot, #edge i.soon { animation: none; } }
 </style>
 
 <div id="stage"><canvas id="view" aria-label="The town of Sundown, drawn in characters"></canvas></div>
@@ -205,6 +245,7 @@
   <div id="boss" hidden><div id="bossName"></div><div id="bossBar"><span class="dim">[</span><span id="bossOn"></span><span id="bossOff"></span><span class="dim">]</span></div></div>
   <div id="toasts"></div>
   <div id="hud">
+    <div id="edge" aria-hidden="true"></div>
     <div id="stick"><div id="stickBase"><div id="nub">+</div></div><div id="stickHint">MOVE</div></div>
     <div id="pad">
       <button id="bAct" hidden></button>
@@ -213,7 +254,7 @@
     </div>
     <div id="status" class="gut">
       <div id="vitals">
-        <span><span class="dim">HP </span><span id="hpOn"></span><span id="hpOff"></span><span id="hpNum" class="dim"></span></span>
+        <span><span class="dim">HP </span><span id="hpOn"></span><span id="hpGhost"></span><span id="hpOff"></span><span id="hpNum" class="dim"></span></span>
         <span id="barTitle"><span id="gunName"></span><span id="gunAmmo"></span></span>
         <span id="purse"></span>
       </div>
@@ -253,7 +294,7 @@ and left you by the rails for the buzzards.
     <button id="tContinue" hidden>CONTINUE</button>
     <button id="tTour">TOUR THE LAND</button>
   </div>
-  <div class="fine">Chapter one: LEFT FOR DEAD. Progress is kept on this device.</div>
+  <div class="fine">Two chapters: LEFT FOR DEAD, then THE MESA. Thumbs, keys or a gamepad. Progress is kept on this device.</div>
 </div>
 
 <!-- the tour -->
